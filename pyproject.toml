@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "caldav-mcp"
-version = "0.3.0"
+version = "0.3.1"
 description = "MCP server that gives an LLM agent compact, safe read/write access to a CalDAV calendar over Streamable HTTP"
 authors = [
     { name = "stkr22" }
