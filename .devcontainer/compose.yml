@@ -10,16 +10,14 @@ services:
     command: sleep infinity
     userns_mode: "keep-id"  # Podman: keeps your host UID
     working_dir: /workspaces/caldav-mcp
+    environment:
+      CALDAV_TEST_URL: http://radicale:5232
     volumes:
       - ..:/workspaces/caldav-mcp:cached
 
-  # Radicale for `uv run pytest tests/integration`. It shares the dev container's
-  # network namespace on purpose, so the suite reaches it as
-  # http://127.0.0.1:5232 (CALDAV_TEST_URL overrides that). State is tmpfs, so
-  # every start is empty; the account is in tests/integration/radicale/users.
+
   radicale:
     image: ${RADICALE_IMAGE:-docker.io/tomsquest/docker-radicale:3.8.0.0}
-    network_mode: 'service:app'
     volumes:
       - ../tests/integration/radicale/config:/etc/radicale/config:ro
       - ../tests/integration/radicale/users:/etc/radicale/users:ro
