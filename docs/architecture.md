@@ -41,8 +41,3 @@ python-caldav expands recurrences) → local `matches` re-check → `events.shap
 * **Calendars by id or name.** Names are chosen by whoever shared the calendar and need not be unique, so an
   ambiguous name is an error listing ids, never a silent first match.
 * **Python's same-zone subtraction is wall-clock.** Elapsed time is always computed via UTC.
-
-## Removed from the fork's parent
-
-Header and "pro" modes, the SQLite config store and its CLI, credential encryption, multi-remote fan-out and dotted
-calendar addressing: none were needed for a single account, and together they were about half the code.

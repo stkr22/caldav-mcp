@@ -48,7 +48,3 @@ New settings: `CALDAV_ALLOW_TOOLS`, `CALDAV_DENY_TOOLS`, `CALDAV_MCP_ALLOW_NO_AU
 `CALDAV_ALLOW_PLAINTEXT`, `CALDAV_DEFAULT_CALENDAR`, `CALDAV_MAX_EVENTS`, `CALDAV_WEEK_START`,
 `CALDAV_TIMEOUT_SECONDS`. Update tool allow-lists in clients: drop the three removed tools. Parameter names changed
 (`calendar_name` is `calendars` on reads and `calendar` elsewhere); see `docs/tools.md`.
-
-## 0.2.1 and earlier
-
-See the upstream project, [gelse/caldav-mcp](https://github.com/gelse/caldav-mcp).
