@@ -1,7 +1,7 @@
 """Integration fixtures: a real CalDAV server (Radicale), a fixed clock, an in-process MCP client.
 
-Start Radicale with the dev-container compose file (``radicale`` service, 127.0.0.1:5232) or, without
-Docker, ``RADICALE_PORT=5233 tests/integration/radicale-local.sh``. Point the suite at it with
+Start Radicale with the dev-container compose file (``radicale`` service; the compose file presets
+``CALDAV_TEST_URL=http://radicale:5232``) or, without Docker, ``RADICALE_PORT=5233 tests/integration/radicale-local.sh``. Point the suite at it with
 ``CALDAV_TEST_URL`` (default ``http://127.0.0.1:5232``). The suite is skipped when nothing answers,
 unless ``CALDAV_REQUIRE_INTEGRATION=1`` (CI sets it), in which case an unreachable server fails.
 """
@@ -59,6 +59,8 @@ def config() -> Config:
         "CALDAV_USERNAME": USER,
         "CALDAV_PASSWORD": PASSWORD,
         "CALDAV_MCP_API_KEY": "integration-test-key-0123456789",
+        # The dev container reaches Radicale by service name over plain http; loopback is exempt, that is not.
+        "CALDAV_ALLOW_PLAINTEXT": "true",
         "TZ": "Europe/Berlin",
     }
     return load_config(env)

@@ -13,8 +13,8 @@ uv run pytest tests/integration          # needs a CalDAV server, see below
 They run against a real server (Radicale) because most of what matters here - recurrence, ETags, text matching,
 MOVE - is behaviour of the protocol, not of our code.
 
-* Dev container: the `radicale` service in `.devcontainer/compose.yml` listens on `127.0.0.1:5232`
-  (account in `tests/integration/radicale/users`).
+* Dev container: the `radicale` service in `.devcontainer/compose.yml` listens at `http://radicale:5232` on the compose
+  network (`CALDAV_TEST_URL` is preset; account in `tests/integration/radicale/users`).
 * Without Docker: `RADICALE_PORT=5233 tests/integration/radicale-local.sh`, then
   `CALDAV_TEST_URL=http://127.0.0.1:5233 uv run pytest tests/integration`.
 * Nothing answering skips the suite locally; `CALDAV_REQUIRE_INTEGRATION=1` (CI) makes that a failure.

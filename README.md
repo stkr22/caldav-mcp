@@ -105,7 +105,7 @@ uv run pytest tests/unit                     # no network
 ```
 
 The integration suite needs a CalDAV server. In the dev container, the `radicale` service in
-`.devcontainer/compose.yml` provides one on `127.0.0.1:5232`; without Docker run
+`.devcontainer/compose.yml` provides one at `http://radicale:5232` (`CALDAV_TEST_URL` is preset); without Docker run
 `tests/integration/radicale-local.sh` (set `RADICALE_PORT` to change the port, and `CALDAV_TEST_URL` to match):
 
 ```bash
