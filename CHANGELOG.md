@@ -1,6 +1,19 @@
 # Changelog
 
-## 0.3.0 - unreleased
+## 0.3.1 - 2026-11-29
+
+### Added
+- `caldav_create_event` reports `similar`: events in the target calendar with the same start, end and repeat rule
+  under any title, each with its `created` time. `conflicts` and `similar` both list what already existed at create
+  time, including events another client created at the same moment; nothing is rejected.
+- `created`, `last_modified` and `dtstamp` (UTC) on `caldav_get_event_by_uid`, and `created`/`last_modified` as
+  `include` options on `caldav_get_events` and `caldav_search_events`. New events now carry CREATED and LAST-MODIFIED.
+
+### Changed
+- A uid is accepted with or without the `@caldav-mcp` suffix, by every tool that takes one.
+- `caldav_search_events` with neither `query` nor `where` lists the range (and says so) instead of failing.
+
+## 0.3.0
 
 A rewrite for an LLM agent doing everyday calendar work. **Breaking**; see "Migrating" below.
 
