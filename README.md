@@ -3,9 +3,8 @@
 An [MCP](https://modelcontextprotocol.io) server that gives an LLM agent compact, safe access to a CalDAV
 calendar (Nextcloud, Radicale, Baikal, Fastmail, hosted services, ...) over Streamable HTTP.
 
-It started as a fork of [gelse/caldav-mcp](https://github.com/gelse/caldav-mcp) and is now a different program:
-built for an agent doing everyday calendar work with a small context window, where the failure that matters is a
-*wrong or empty answer*, not a missing feature.
+It is built for an agent doing everyday calendar work with a small context window, where the failure that matters
+is a *wrong or empty answer*, not a missing feature.
 
 ## What it does differently
 
@@ -51,13 +50,14 @@ Full parameters, answers and examples: [docs/tools.md](docs/tools.md).
 cp .env.example .env     # fill in CALDAV_URL, CALDAV_USERNAME, CALDAV_PASSWORD, CALDAV_MCP_API_KEY
 uv sync
 set -a; . ./.env; set +a
-uv run caldav-mcp        # or: python server.py
+uv run caldav-mcp
 ```
 
-Or with Docker (`linux/amd64` and `linux/arm64`):
+Or as a container (`linux/amd64` and `linux/arm64`), built from the `Containerfile`:
 
 ```bash
-docker compose up --build
+docker build -f Containerfile -t caldav-mcp .
+docker run --rm -p 8080:8080 --env-file .env caldav-mcp
 ```
 
 Point an MCP client at `http://host:8080/mcp` with `Authorization: Bearer <CALDAV_MCP_API_KEY>`
