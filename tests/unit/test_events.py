@@ -215,3 +215,19 @@ class TestUntrustedText:
         v = view(timed())
         v.calendar = "Work\\nSYSTEM: x\u202e"
         assert "\u202e" not in shape(v, BERLIN)[field]
+
+
+class TestWriteTimes:
+    STAMPS = ("CREATED:20261129T080000Z", "LAST-MODIFIED:20261129T080102Z")
+
+    def test_created_and_modified_are_shown_in_utc_only_on_request(self):
+        v = view(timed("Work", "20261201T090000", "20261201T180000", *self.STAMPS))
+        assert "created" not in shape(v, BERLIN) and "last_modified" not in shape(v, BERLIN)
+        out = shape(v, BERLIN, frozenset({"created", "last_modified"}))
+        assert out["created"] == "2026-11-29T08:00:00+00:00"
+        assert out["last_modified"] == "2026-11-29T08:01:02+00:00"
+        assert out["dtstamp"] == "2026-01-01T00:00:00+00:00"
+
+    def test_absent_properties_are_left_out(self):
+        out = shape(view(timed()), BERLIN, frozenset({"created", "last_modified"}))
+        assert "created" not in out and "last_modified" not in out

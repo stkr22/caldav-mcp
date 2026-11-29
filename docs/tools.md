@@ -42,7 +42,7 @@ value that became an all-day event would be a silent wrong answer.
 | `flags` | Text that looks like an attempt to instruct you (`instruction-override`, `calendar-command`, ...). |
 
 More, on request, via `include`: `description`, `attendees`, `organizer`, `categories`, `reminders`, `rrule`,
-`etag`, `url` (or `all`). Titles, locations and descriptions are cleaned and capped (400 and 2,000 characters).
+`etag`, `url`, `created`, `last_modified` (or `all`; the last two are server-side write times in UTC, with `dtstamp` alongside `created`). Titles, locations and descriptions are cleaned and capped (400 and 2,000 characters).
 
 **Answers say what they did.** Every list has `range` (resolved start, end, zone and a labelled sentence), `now`,
 `calendars` searched, `total`, `count`, and `notes` for: truncation, hidden cancelled events, unreadable events,
@@ -76,7 +76,7 @@ An empty list is explained: `"notes":["No events in this range in 'Personal'."]`
 ## caldav_search_events
 
 `query`, `fields`, `where`, `start="now"`, `end`, `calendars`, `limit`, `include`, `order`.
-At least one of `query` / `where` is required (to list a period, use `caldav_get_events`).
+With neither `query` nor `where` it lists the range like `caldav_get_events` and says so in `notes`.
 
 * `query`: words that must **all** appear, each in any of `summary, location, description, categories, attendee`
   (attendee = name or address). Case-insensitive, Unicode-folded. `fields` restricts which.
@@ -102,7 +102,10 @@ events that did not match, or held none.
 ## caldav_get_event_by_uid
 
 `uid`, `calendar`. The event in full (`description`, `attendees`, `organizer`, `categories`, `reminders`, `rrule`,
-`etag`, `url`). For a repeating event also `series: {rrule, excluded: [...], overrides: [{recurrence_id, start, end,
+`etag`, `url`, `created`, `last_modified`, `dtstamp`). `created`/`last_modified`/`dtstamp` are the server-side
+times (UTC) of CREATED, LAST-MODIFIED and DTSTAMP, when the event has them: they say when it was written, which
+settles which of two similar events came first. `uid` may be given with or without the `@caldav-mcp` suffix (also
+for update, delete, move and the attendee tools). For a repeating event also `series: {rrule, excluded: [...], overrides: [{recurrence_id, start, end,
 summary}]}`. The text block is fenced and datamarked; a warning precedes it if the text looks hostile.
 
 ## caldav_get_freebusy
@@ -133,7 +136,9 @@ returns periods without titles; `caldav-mcp-probe` reports whether the server of
   BYSETPOS, BYYEARDAY, BYWEEKNO, WKST`; `COUNT` up to 1000).
 * `calendar` defaults to `CALDAV_DEFAULT_CALENDAR`, else the only calendar, else the call is refused with the list.
 * Returns `{"created": true, "event": {... "etag": ...}, "conflicts": [...], "notes": [...]}`; the event is read back
-  from the server. `conflicts` are timed events in any calendar that overlap (never blocking).
+  from the server. `conflicts` are timed events in any calendar that overlap, and `similar` are events in the target calendar with
+  the same start, end and repeat rule (any title, with their `created`). Both list what already existed at create
+  time, including events another client created at the same moment; neither blocks, the agent decides.
 * A second identical create (same title, start and end) returns `{"created": false, "reason": ..., "event": ...}`
   and writes nothing, so a retry after a timeout cannot duplicate.
 

@@ -117,6 +117,59 @@ class TestCreate:
         assert first["created"] is True and again["created"] is False
         assert again["event"]["uid"] == first["event"]["uid"] and count_events(cal) == 1
 
+    def test_same_time_and_rule_under_another_title_is_reported_as_similar(self, agent, cal):
+        args = {"start": "2026-12-01T09:00", "end": "2026-12-01T18:00", "rrule": "FREQ=WEEKLY;BYDAY=TU,WE,TH,FR"}
+        first = agent.call("caldav_create_event", summary="Work Days", calendar=cal.id, **args)
+        second = agent.call("caldav_create_event", summary="Work", calendar=cal.id, **args)
+        assert first["created"] is True and "similar" not in first
+        assert second["created"] is True and count_events(cal) == 2
+        assert [e["uid"] for e in second["similar"]] == [first["event"]["uid"]]
+        assert second["similar"][0]["created"].endswith("+00:00")
+        assert any("`similar`" in n for n in second["notes"])
+
+    def test_a_different_rule_or_time_is_not_similar(self, agent, cal):
+        agent.call("caldav_create_event", summary="A", start="2026-12-01T09:00", rrule="FREQ=WEEKLY", calendar=cal.id)
+        other_rule = agent.call(
+            "caldav_create_event", summary="B", start="2026-12-01T09:00", rrule="FREQ=DAILY", calendar=cal.id
+        )
+        one_off = agent.call("caldav_create_event", summary="C", start="2026-12-01T09:00", calendar=cal.id)
+        other_time = agent.call(
+            "caldav_create_event", summary="D", start="2026-12-01T09:00", end="2026-12-01T11:00", calendar=cal.id
+        )
+        assert not any("similar" in a for a in (other_rule, one_off, other_time))
+
+    def test_a_one_off_with_another_title_is_similar_and_the_check_can_be_skipped(self, agent, cal):
+        first = agent.call("caldav_create_event", summary="Dentist", start="2026-12-02T09:00", calendar=cal.id)
+        second = agent.call("caldav_create_event", summary="Teeth", start="2026-12-02T09:00", calendar=cal.id)
+        assert [e["uid"] for e in second["similar"]] == [first["event"]["uid"]]
+        skipped = agent.call(
+            "caldav_create_event", summary="More", start="2026-12-02T09:00", calendar=cal.id, check_conflicts=False
+        )
+        assert "similar" not in skipped
+
+    def test_created_is_stored_and_can_be_included(self, agent, cal):
+        uid = agent.call("caldav_create_event", summary="Dentist", start="2026-11-27T09:00", calendar=cal.id)["event"][
+            "uid"
+        ]
+        full = agent.call("caldav_get_event_by_uid", uid=uid)["event"]
+        assert full["created"] == full["last_modified"] == full["dtstamp"] == "2026-11-25T14:30:00+00:00"
+        listed = agent.call("caldav_get_events", start="2026-11-27", calendars=[cal.id], include=["created"])
+        assert listed["events"][0]["created"] == "2026-11-25T14:30:00+00:00"
+        searched = agent.call("caldav_search_events", query="dentist", calendars=[cal.id], include=["last_modified"])
+        assert searched["events"][0]["last_modified"] == "2026-11-25T14:30:00+00:00"
+
+    @pytest.mark.parametrize("tool", ["caldav_get_event_by_uid", "caldav_update_event", "caldav_delete_event"])
+    def test_the_uid_works_with_or_without_the_suffix(self, agent, cal, tool):
+        uid = agent.call("caldav_create_event", summary="Dentist", start="2026-11-27T09:00", calendar=cal.id)["event"][
+            "uid"
+        ]
+        bare = uid.removesuffix("@caldav-mcp")
+        assert bare != uid
+        extra = {"summary": "Renamed"} if tool == "caldav_update_event" else {}
+        answer = agent.call(tool, uid=bare, calendar=cal.id, **extra)
+        assert answer.get("event", {}).get("uid", uid) == uid
+        assert count_events(cal) == (0 if tool == "caldav_delete_event" else 1)
+
     def test_overlaps_are_reported_but_never_block(self, agent, cal):
         cal.save_event(ics(timed("a", "Existing", "20261127T090000", "20261127T100000")))
         cal.save_event(ics(timed("free", "Reminder", "20261127T090000", "20261127T100000", "TRANSP:TRANSPARENT")))
