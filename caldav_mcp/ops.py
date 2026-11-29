@@ -23,6 +23,7 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
 from caldav.lib import error as dav
+from caldav.search import CalDAVSearcher
 from icalendar import Calendar, Event, vCalAddress, vText
 
 from caldav_mcp.constants import ICAL_VERSION, PRODID, UID_DOMAIN
@@ -157,6 +158,8 @@ def build_event(
     event = Event()
     event.add("uid", uid)
     event.add("dtstamp", now.astimezone(UTC))
+    event.add("created", now.astimezone(UTC))
+    event.add("last-modified", now.astimezone(UTC))
     event.add("summary", summary)
     event.add("dtstart", when.start)
     event.add("dtend", when.end)
@@ -187,7 +190,47 @@ def conflicts_for(app: App, when: When, exclude_uid: str) -> tuple[list[dict[str
         return [], ["The conflict check could not run; the event was created anyway."]
     clashes = [v for v in found.views if v.uid != exclude_uid and not v.all_day and not v.transparent]
     shaped = [shape(v, cfg.tz) for v in clashes[:_MAX_CONFLICTS]]
-    return shaped, ([f"Overlaps {len(clashes)} existing event(s); see `conflicts`."] if clashes else [])
+    note = (
+        f"Overlaps {len(clashes)} event(s) that already existed when this one was created, including any another "
+        "client created at the same moment; see `conflicts`. Nothing was rejected: you decide whether it is a problem."
+    )
+    return shaped, ([note] if clashes else [])
+
+
+def _rule_parts(rule: str) -> frozenset[str]:
+    return frozenset(part.strip().upper() for part in rule.split(";") if part.strip())
+
+
+def similar_for(
+    app: App, info: CalendarInfo, when: When, rrule: str | None, exclude_uid: str
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Return events in the target calendar with the same start, end and repeat rule, whatever their title."""
+    cfg = app.config
+    window = window_for(when, cfg.tz, cfg.tz_name)
+    searcher = CalDAVSearcher(event=True, start=window.start, end=window.end, expand=False)
+    try:
+        with app.session.operation():
+            found = searcher.search(info.handle)
+    except Exception:
+        log.warning("similar-event check failed", exc_info=True)
+        return [], ["The check for similar events could not run; the event was created anyway."]
+    wanted = _rule_parts(rrule or "")
+    matches_: list[EventView] = []
+    for resource in found:
+        master = split(resource.icalendar_instance)[0]
+        view = view_from_component(master, calendar=info.name, tz=cfg.tz)
+        if view is None or view.uid == exclude_uid or view.cancelled:
+            continue
+        if _same_times(view, when, cfg.tz) and _rule_parts(view.rrule) == wanted:
+            matches_.append(view)
+    stamps = frozenset({"created", "last_modified"})
+    shaped = [shape(v, cfg.tz, stamps) for v in matches_[:_MAX_CONFLICTS]]
+    note = (
+        f"{len(matches_)} existing event(s) in this calendar have the same start, end"
+        f"{' and repeat rule' if wanted else ''}; see `similar`. They may be duplicates of this one (for example "
+        "created by another client at the same moment): compare `created` before deciding. Nothing was rejected."
+    )
+    return shaped, ([note] if matches_ else [])
 
 
 def find_duplicate(found: Fetched, summary: str, when: When, tz: tzinfo) -> EventView | None:
@@ -195,11 +238,15 @@ def find_duplicate(found: Fetched, summary: str, when: When, tz: tzinfo) -> Even
     for view in found.views:
         if view.recurring or fold(view.summary) != fold(summary):
             continue
-        # A requested end is exclusive; an all-day view stores its last day, inclusive.
-        last = when.end - timedelta(days=1) if view.all_day and not isinstance(when.end, datetime) else when.end  # type: ignore[operator]
-        if view.start_instant(tz) == _as_instant(when.start, tz) and view.end_instant(tz) == _as_instant(last, tz):
+        if _same_times(view, when, tz):
             return view
     return None
+
+
+def _same_times(view: EventView, when: When, tz: tzinfo) -> bool:
+    # A requested end is exclusive; an all-day view stores its last day, inclusive.
+    last = when.end - timedelta(days=1) if view.all_day and not isinstance(when.end, datetime) else when.end  # type: ignore[operator]
+    return view.start_instant(tz) == _as_instant(when.start, tz) and view.end_instant(tz) == _as_instant(last, tz)
 
 
 def _as_instant(value: date | datetime, tz: tzinfo) -> datetime:
@@ -216,6 +263,7 @@ def create(
     cal = build_event(uid=uid, summary=summary, when=when, now=now, tz=cfg.tz, **extras)
     notes: list[str] = []
     conflicts: list[dict[str, Any]] = []
+    similar: list[dict[str, Any]] = []
     if check_conflicts:
         window = window_for(when, cfg.tz, cfg.tz_name)
         probe = fetch_events(app.session, [info], window, None, cfg.tz)
@@ -228,6 +276,8 @@ def create(
                 "event": shape(duplicate, cfg.tz),
             }
         conflicts, notes = conflicts_for(app, when, uid)
+        similar, similar_notes = similar_for(app, info, when, extras.get("rrule"), uid)
+        notes += similar_notes
     with app.session.operation():
         info.handle.save_event(cal.to_ical().decode("utf-8"), no_overwrite=True)
     stored = locate(app, uid, info.id)
@@ -240,6 +290,8 @@ def create(
     }
     if conflicts:
         payload["conflicts"] = conflicts
+    if similar:
+        payload["similar"] = similar
     if notes:
         payload["notes"] = notes
     return payload

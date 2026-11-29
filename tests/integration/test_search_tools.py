@@ -8,8 +8,10 @@ from tests.integration.conftest import allday, ics, timed, titles
 
 
 class TestSearch:
-    def test_needs_a_condition_and_points_at_the_agenda_tool(self, agent, cal):
-        assert "caldav_get_events" in agent.fails("caldav_search_events", calendars=[cal.id])
+    def test_without_a_condition_it_lists_the_range_and_says_so(self, agent, seeded):
+        answer = agent.call("caldav_search_events", calendars=[seeded.id])
+        assert any("plain event listing" in n for n in answer["notes"])
+        assert answer["total"] == len(answer["events"]) > 0
 
     def test_finds_by_title_and_looks_forward_from_now_by_default(self, agent, seeded):
         answer = agent.call("caldav_search_events", query="dentist", calendars=[seeded.id])

@@ -33,6 +33,8 @@ INCLUDE_FIELDS = (
     "rrule",
     "etag",
     "url",
+    "created",
+    "last_modified",
 )
 _SECONDS_PER_MINUTE = 60
 
@@ -76,6 +78,9 @@ class EventView:
     recurring: bool = False
     etag: str = ""
     url: str = ""
+    created: datetime | None = None
+    last_modified: datetime | None = None
+    dtstamp: datetime | None = None
 
     @property
     def cancelled(self) -> bool:
@@ -148,6 +153,13 @@ def _zone_name(value: datetime) -> str:
     return "UTC" if value.utcoffset() == timedelta(0) else ""
 
 
+def _stamp(comp: Any, name: str) -> datetime | None:
+    value = getattr(comp.get(name), "dt", None)
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
 def view_from_component(comp: Any, *, calendar: str, tz: tzinfo, etag: str = "", url: str = "") -> EventView | None:
     """Build an :class:`EventView`, or ``None`` for a component without a usable start."""
     start = comp.start if comp.get("dtstart") is not None else None
@@ -186,6 +198,9 @@ def view_from_component(comp: Any, *, calendar: str, tz: tzinfo, etag: str = "",
         recurring=recurrence_id is not None or comp.get("rrule") is not None,
         etag=etag,
         url=url,
+        created=_stamp(comp, "created"),
+        last_modified=_stamp(comp, "last-modified"),
+        dtstamp=_stamp(comp, "dtstamp"),
     )
 
 
@@ -258,6 +273,12 @@ def _add_optional(out: dict[str, Any], view: EventView, include: frozenset[str])
         out["etag"] = view.etag
     if "url" in include and view.url:
         out["url"] = view.url
+    # Server-side times, in UTC: when the event was written, not when it takes place.
+    for name, value in (("created", view.created), ("last_modified", view.last_modified)):
+        if name in include and value is not None:
+            out[name] = value.astimezone(UTC).isoformat(timespec="seconds")
+    if "created" in include and view.dtstamp is not None:
+        out["dtstamp"] = view.dtstamp.astimezone(UTC).isoformat(timespec="seconds")
 
 
 def _shape_attendee(attendee: Attendee) -> dict[str, str]:

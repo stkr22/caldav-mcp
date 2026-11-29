@@ -25,6 +25,7 @@ from typing import Any
 from caldav.lib import error as dav
 from caldav.search import CalDAVSearcher
 
+from caldav_mcp.constants import UID_DOMAIN
 from caldav_mcp.dates import Range
 from caldav_mcp.errors import EventNotFoundError, to_tool_error
 from caldav_mcp.events import EventView, format_value, view_from_component
@@ -108,14 +109,30 @@ def _collect(out: Fetched, event: Any, info: CalendarInfo, node: Node | None, tz
         out.views.append(view)
 
 
+def uid_forms(uid: str) -> list[str]:
+    """Return the spellings of *uid* to try: as given, then with or without this server's ``@caldav-mcp`` suffix.
+
+    Agents shorten long ids in their own summaries, and events from other clients have no suffix, so
+    both forms are accepted. Only that one suffix is added or removed; nothing is matched by prefix.
+    """
+    suffix = f"@{UID_DOMAIN}"
+    if uid.endswith(suffix) and len(uid) > len(suffix):
+        return [uid, uid[: -len(suffix)]]
+    if "@" not in uid:
+        return [uid, uid + suffix]
+    return [uid]
+
+
 def find_by_uid(session: Session, calendars: list[CalendarInfo], uid: str) -> tuple[CalendarInfo, Any]:
-    """Return the calendar and the (unexpanded) resource holding *uid*."""
+    """Return the calendar and the (unexpanded) resource holding *uid* (with or without the server suffix)."""
+    forms = uid_forms(uid)
     with session.operation():
         for info in calendars:
-            try:
-                return info, info.handle.get_event_by_uid(uid)
-            except dav.NotFoundError:
-                continue
+            for candidate in forms:
+                try:
+                    return info, info.handle.get_event_by_uid(candidate)
+                except dav.NotFoundError:
+                    continue
     where = ", ".join(repr(c.label()) for c in calendars)
     raise EventNotFoundError(
         f"No event with that UID in {where}. Use caldav_search_events or caldav_get_events to find the right one."
