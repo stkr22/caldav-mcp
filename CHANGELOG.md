@@ -1,8 +1,30 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 - 2026-12-22
+
+### Added
+- `series.next_occurrence` on `caldav_get_event_by_uid`.
+
+### Changed
+- `scope='series'` with a `start` on a later occurrence's date is refused instead of dropping the earlier ones.
+- The single-event text block carries the description once, inside the fence; `structuredContent` is unchanged.
+- A cut answer keeps as many entries as fit (before, the list was halved until it fit).
+- The truncation note reads "`limit` kept N of M matching events".
 
 ### Fixed
+- A stored invitation without its series no longer makes `caldav_create_event` fail, and can be deleted
+  (`scope='series'`) or moved.
+- Retrying a repeating create no longer duplicates it; a series is no longer mistaken for a one-off with the same
+  time; `check_conflicts=false` keeps the duplicate protection.
+- `this_and_future` handles extra dates (RDATE), does not lengthen a rule that had already ended, and keeps UNTIL.
+- Moving a series moves its extra dates and UNTIL with it.
+- Removing the repeat rule removes changed and extra occurrences, and says which.
+- Attendee changes apply to changed occurrences too.
+- Durations across the autumn clock change have the requested length.
+- STATUS and attendee status outside the iCalendar values are dropped; hidden characters are stripped from uids;
+  injection flags cover uid, categories and organizer.
+- `count` matches the events returned when an answer is cut.
+- A query no longer returns occurrences outside its range for series without a repeat rule.
 - `caldav_get_event_by_uid` reports `recurring` and `series` for events that repeat through extra dates (RDATE, now
   listed as `extra_dates`) or changed occurrences without a repeat rule, and says that changes need `scope`.
 - `caldav_get_events` and `caldav_search_events` mark the base event of such a series `recurring` too.
