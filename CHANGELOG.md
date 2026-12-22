@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 - 2026-12-22
 
 ### Added
 - `caldav_create_event` and `caldav_update_event` refuse a start that the repeat rule does not include (moving a
