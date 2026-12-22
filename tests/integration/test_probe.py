@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta
 
 import pytest
 
 from caldav_mcp.probe import main, render, run
-from tests.integration.conftest import BASE, PASSWORD, USER, ics, timed
+from tests.integration.conftest import BASE, BERLIN, PASSWORD, USER, ics, timed
 
 SECRETS = ("TOPSECRET-TITLE", "TOPSECRET-PLACE", "topsecret@example.com", "TOPSECRET-NOTES", "TOPSECRET-CAL")
 
@@ -15,14 +16,16 @@ SECRETS = ("TOPSECRET-TITLE", "TOPSECRET-PLACE", "topsecret@example.com", "TOPSE
 @pytest.fixture
 def populated(make_calendar):
     cal = make_calendar("TOPSECRET-CAL")
-    start = "20261201T100000"
+    # The probe looks at the next 90 days of the real clock, so a fixed date would age out of the window.
+    day = f"{datetime.now(BERLIN) + timedelta(days=7):%Y%m%d}"
+    start = f"{day}T100000"
     cal.save_event(
         ics(
             timed(
                 "p1",
                 "TOPSECRET-TITLE",
                 start,
-                "20261201T110000",
+                f"{day}T110000",
                 "LOCATION:TOPSECRET-PLACE",
                 "DESCRIPTION:TOPSECRET-NOTES",
                 'ATTENDEE;CN="Topsecret Person":mailto:topsecret@example.com',
