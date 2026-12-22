@@ -105,8 +105,12 @@ events that did not match, or held none.
 `etag`, `url`, `created`, `last_modified`, `dtstamp`). `created`/`last_modified`/`dtstamp` are the server-side
 times (UTC) of CREATED, LAST-MODIFIED and DTSTAMP, when the event has them: they say when it was written, which
 settles which of two similar events came first. `uid` may be given with or without the `@caldav-mcp` suffix (also
-for update, delete, move and the attendee tools). For a repeating event also `series: {rrule, excluded: [...], overrides: [{recurrence_id, start, end,
-summary}]}`. The text block is fenced and datamarked; a warning precedes it if the text looks hostile.
+for update, delete, move and the attendee tools). An event that repeats (by a rule, by extra dates or through changed
+occurrences) has `recurring: true`, a note on the `scope` writes need, and
+`series: {rrule, extra_dates: [...], excluded: [...], overrides: [{recurrence_id, start, end, summary}]}` with
+whichever of these it has; an extra date given as a period reads `start/end`. A resource holding only changed
+occurrences is readable, and the note says it cannot be changed or deleted here. The text block is fenced and
+datamarked; a warning precedes it if the text looks hostile.
 
 ## caldav_get_freebusy
 
@@ -180,7 +184,9 @@ caldav_update_event(uid="standup", summary="Daily sync")
 
 `uid`, `scope`, `instance`, `etag`, `calendar`. Same scopes and rules as update. `instance` cancels one occurrence
 (an EXDATE; its exception is removed too); `this_and_future` ends the series before it (deleting the whole series
-if it is the first occurrence). The answer describes exactly the occurrence removed. Not undoable.
+if it is the first occurrence). The answer describes exactly the occurrence removed. Not undoable. Where a series has
+no rule and no extra dates (only changed occurrences), `instance` removes a changed occurrence without an EXDATE; the
+base event itself can only go with `series`.
 
 ```
 caldav_delete_event(uid="standup", scope="instance", instance="2026-11-30")

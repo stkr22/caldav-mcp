@@ -81,6 +81,7 @@ def fetch_events(session: Session, calendars: list[CalendarInfo], rng: Range, no
     out = Fetched(plan=plan, calendars=[c.label() for c in calendars])
     searcher = build_searcher(rng, plan)
     failures: list[BaseException] = []
+    repeating: set[str] = set()
     with session.operation():
         for info in calendars:
             try:
@@ -91,6 +92,11 @@ def fetch_events(session: Session, calendars: list[CalendarInfo], rng: Range, no
                 continue
             for event in found:
                 _collect(out, event, info, node, tz)
+                if event.icalendar_component.get("recurrence-id") is not None:
+                    repeating.add(str(event.url or ""))
+    # Without an RRULE the base event comes back unexpanded, looking like a one-off next to its changed occurrences.
+    for view in out.views:
+        view.recurring = view.recurring or view.url in repeating
     if failures and len(failures) == len(calendars):
         raise failures[0]
     return out
@@ -139,19 +145,32 @@ def find_by_uid(session: Session, calendars: list[CalendarInfo], uid: str) -> tu
     )
 
 
+def _listed_dates(comp: Any, name: str, tz: tzinfo) -> list[str]:
+    """Format every value of an RDATE or EXDATE, which may occur several times; a PERIOD is ``start/end``."""
+    props = comp.get(name)
+    props = props if isinstance(props, list) else [props]
+    listed = []
+    for value in (d.dt for prop in props for d in getattr(prop, "dts", [])):
+        if isinstance(value, tuple):
+            start, end = value
+            end = start + end if isinstance(end, timedelta) else end
+            listed.append(f"{format_value(start, tz)}/{format_value(end, tz)}")
+        else:
+            listed.append(format_value(value, tz))
+    return listed
+
+
 def series_detail(resource: Any, tz: tzinfo) -> dict[str, Any]:
-    """Describe a recurring event's exceptions: dates removed, and instances moved or edited."""
+    """Describe a repeating event: its rule, extra and removed dates, and instances moved or edited."""
     components = [c for c in resource.icalendar_instance.subcomponents if getattr(c, "name", "") == "VEVENT"]
     master = next((c for c in components if c.get("recurrence-id") is None), None)
     detail: dict[str, Any] = {}
     if master is not None and master.get("rrule") is not None:
         detail["rrule"] = master["rrule"].to_ical().decode()
-    excluded: list[str] = []
-    if master is not None:
-        for prop in master.get("exdate") if isinstance(master.get("exdate"), list) else [master.get("exdate")]:
-            excluded.extend(format_value(d.dt, tz) for d in getattr(prop, "dts", []))
-    if excluded:
-        detail["excluded"] = excluded
+    for key, name in (("extra_dates", "rdate"), ("excluded", "exdate")):
+        values = _listed_dates(master, name, tz) if master is not None else []
+        if values:
+            detail[key] = values
     moved = []
     for comp in components:
         recurrence_id = getattr(comp.get("recurrence-id"), "dt", None)

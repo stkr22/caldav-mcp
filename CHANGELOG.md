@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- `caldav_get_event_by_uid` reports `recurring` and `series` for events that repeat through extra dates (RDATE, now
+  listed as `extra_dates`) or changed occurrences without a repeat rule, and says that changes need `scope`.
+- `caldav_get_events` and `caldav_search_events` mark the base event of such a series `recurring` too.
+- Deleting a changed occurrence of a series without a repeat rule no longer hides the base event.
+
 ## 0.3.1 - 2026-11-29
 
 ### Added
