@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 
 from icalendar import vRecur
 
@@ -192,11 +192,26 @@ def end_exclusive(last: date | datetime) -> date | datetime:
     return last + timedelta(days=1) if is_all_day(last) else last  # type: ignore[operator]
 
 
+def shifted(start: date | datetime, length: timedelta, tz: tzinfo) -> date | datetime:
+    """Return *start* plus *length* of real time (same-zone arithmetic would be wrong across a clock change)."""
+    if not isinstance(start, datetime):
+        return start + length
+    aware = start if start.tzinfo else start.replace(tzinfo=tz)
+    later = aware.astimezone(UTC) + length
+    local = later.astimezone(aware.tzinfo)
+    # iCalendar reads a repeated wall-clock time as its first occurrence, so the second one is written in UTC.
+    return later if local.fold else local
+
+
+def _comparable(value: date | datetime) -> date | datetime:
+    return value.astimezone(UTC) if isinstance(value, datetime) and value.tzinfo else value
+
+
 def check_span(start: date | datetime, end: date | datetime) -> None:
     """Refuse an end that is not after the start, or an event longer than a year."""
     if is_all_day(start) != is_all_day(end):
         raise ToolInputError("start and end must both be dates (all-day) or both be date-times.")
-    if end <= start:  # type: ignore[operator]
+    if _comparable(end) <= _comparable(start):  # type: ignore[operator]
         raise ToolInputError("end must be after start.")
     if (end - start) > timedelta(days=MAX_DURATION_DAYS):  # type: ignore[operator]
         raise ToolInputError(f"An event can last at most {MAX_DURATION_DAYS} days.")
@@ -222,7 +237,7 @@ def new_event_when(start: str, end: str | None, duration_minutes: int | None, *,
     elif end:
         finish = parse_value(end, tz, today, "end")
     else:
-        finish = first + (timedelta(minutes=duration_minutes) if duration_minutes else DEFAULT_DURATION)  # type: ignore[operator]
+        finish = shifted(first, timedelta(minutes=duration_minutes) if duration_minutes else DEFAULT_DURATION, tz)
     check_span(first, finish)
     return When(first, finish, is_all_day(first))
 
