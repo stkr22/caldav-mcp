@@ -15,7 +15,7 @@ from caldav_mcp.audit import log_operation
 from caldav_mcp.config import MAX_MAX_EVENTS, Config
 from caldav_mcp.engine import Fetched
 from caldav_mcp.errors import ToolInputError, to_tool_error
-from caldav_mcp.events import INCLUDE_FIELDS
+from caldav_mcp.events import LIST_INCLUDE_FIELDS
 from caldav_mcp.sanitize import quoted
 from caldav_mcp.session import Session
 
@@ -76,14 +76,22 @@ def parse_include(include: list[str] | None) -> frozenset[str]:
         return frozenset()
     chosen = {item.strip().lower() for item in include}
     if "all" in chosen:
-        return frozenset(INCLUDE_FIELDS)
-    unknown = chosen - set(INCLUDE_FIELDS)
+        return frozenset(LIST_INCLUDE_FIELDS)
+    unknown = chosen - set(LIST_INCLUDE_FIELDS)
     if unknown:
         raise ToolInputError(
             f"include: unknown {', '.join(quoted(u, 30) for u in sorted(unknown))}. "
-            f"Use any of: {', '.join(INCLUDE_FIELDS)}, all."
+            f"Use any of: {', '.join(LIST_INCLUDE_FIELDS)}, all. "
+            "`rrule` and `etag` come from caldav_get_event_by_uid."
         )
     return frozenset(chosen)
+
+
+def unreadable_note(fetched: Fetched) -> list[str]:
+    """Say that events without a start were left out, if there were any."""
+    if not fetched.unreadable:
+        return []
+    return [f"{fetched.unreadable} event(s) without a start time could not be read and are not shown."]
 
 
 def fetch_notes(fetched: Fetched, *, total: int, returned: int, filtered: bool) -> list[str]:
@@ -99,8 +107,7 @@ def fetch_notes(fetched: Fetched, *, total: int, returned: int, filtered: bool) 
         notes.append(f"INCOMPLETE: could not read calendar(s) {names}; events from them are missing. See `errors`.")
     if fetched.cancelled_hidden:
         notes.append(f"{fetched.cancelled_hidden} cancelled event(s) are not shown.")
-    if fetched.unreadable:
-        notes.append(f"{fetched.unreadable} event(s) without a start time could not be read and are not shown.")
+    notes += unreadable_note(fetched)
     if filtered and fetched.plan.reasons:
         notes.append("Matching note: " + "; ".join(fetched.plan.reasons) + ".")
     if total == 0 and not fetched.errors:

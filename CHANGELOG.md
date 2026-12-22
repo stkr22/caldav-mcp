@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.5.0 - 2026-12-22
+
+### Added
+- `caldav_create_event` and `caldav_update_event` refuse a start that the repeat rule does not include (moving a
+  `BYDAY=MO` series to a Tuesday left it on Mondays, plus one stray Tuesday); the error names the first matching date.
+- Notes: changed occurrences that keep their own values after a series edit, conflict checks that covered only the
+  first occurrence or missed a calendar, and unreadable events in `caldav_get_freebusy`.
+
+### Changed
+- `include` on `caldav_get_events` and `caldav_search_events` no longer accepts `rrule` and `etag`: a listing never
+  had them and left them out silently. `caldav_get_event_by_uid` gives both.
+- A repeating series with exceptions or an UNTIL date cannot be switched between all-day and timed.
+- Dependencies, container base images and CI actions updated.
+
+### Fixed
+- Moving an event keeps the time zone it is stored in; a series from another zone was re-anchored to the server's,
+  which shifted it by an hour between clock changes and detached its exceptions.
+- `UNTIL=20261231` on a timed event includes that day; an UNTIL before the start is refused.
+- Changed occurrences that a new rule no longer covers are removed (and named) instead of staying in the calendar.
+- Rule numbers such as `INTERVAL=0` or `BYMONTHDAY=45` are refused.
+- A compact date (`20261130`) in a write means the day, not midnight.
+- Searching one field for text such as "strasse" finds "Straße", as searching all fields already did.
+- Identical creates sent at the same moment make one event.
+- Adding an attendee who is already there writes nothing; attendee changes and occurrence deletions update
+  LAST-MODIFIED.
+- A server that answers MOVE with 403 gets the copy-and-delete fallback.
+- Dates such as `9999-12-31` and absurd durations give a clear error instead of an internal one.
+- Repeat rules are sanitised like other event text; variation-selector characters are removed, and Unicode line
+  separators can no longer start a line without its datamark.
+
 ## 0.4.0 - 2026-12-22
 
 ### Added

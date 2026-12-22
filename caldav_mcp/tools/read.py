@@ -12,14 +12,23 @@ from pydantic import Field
 from caldav_mcp.dates import KEYWORDS, resolve_range
 from caldav_mcp.engine import Fetched, fetch_events, find_by_uid, series_detail
 from caldav_mcp.errors import ToolInputError
-from caldav_mcp.events import INCLUDE_FIELDS, EventView, flags_for, format_value, shape, sort_key, view_from_component
+from caldav_mcp.events import (
+    INCLUDE_FIELDS,
+    LIST_INCLUDE_FIELDS,
+    EventView,
+    flags_for,
+    format_value,
+    shape,
+    sort_key,
+    view_from_component,
+)
 from caldav_mcp.filters import FILTER_FIELDS, FILTER_OPS, build_filter
 from caldav_mcp.inputs import check_uid
 from caldav_mcp.results import fenced_untrusted_result, untrusted_result
 from caldav_mcp.sanitize import sanitize_short_text, sanitize_text
-from caldav_mcp.series import events_of, is_recurring
+from caldav_mcp.series import is_recurring, parts
 from caldav_mcp.session import CalendarInfo
-from caldav_mcp.tools.common import READ_ONLY, App, fetch_notes, guarded, parse_include, parse_limit
+from caldav_mcp.tools.common import READ_ONLY, App, fetch_notes, guarded, parse_include, parse_limit, unreadable_note
 
 SEARCH_DEFAULT_DAYS = 365
 SEARCH_MAX_DAYS = 3660
@@ -36,7 +45,9 @@ Limit = Annotated[
 ]
 Include = Annotated[
     list[str] | None,
-    Field(description=f"Extra fields per event: any of {', '.join(INCLUDE_FIELDS)}, or 'all'. Omit for the default."),
+    Field(
+        description=f"Extra fields per event: any of {', '.join(LIST_INCLUDE_FIELDS)}, or 'all'. Omit for the default."
+    ),
 ]
 Start = Annotated[
     str,
@@ -88,9 +99,7 @@ def _events_payload(
 
 def _event_detail(info: CalendarInfo, resource: Any, tz: Any, now: datetime) -> tuple[dict[str, Any], EventView]:
     """Describe one stored event in full; "repeats" is decided by the same rule the write tools use."""
-    components = events_of(resource.icalendar_instance)
-    overrides = [c for c in components if c.get("recurrence-id") is not None]
-    base = next((c for c in components if c.get("recurrence-id") is None), None)
+    base, overrides = parts(resource.icalendar_instance)
     master = base if base is not None else next(iter(overrides), None)
     view = (
         view_from_component(master, calendar=info.name, tz=tz, etag=str(resource.etag or ""), url=str(resource.url))
@@ -197,7 +206,7 @@ def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
                 str,
                 Field(
                     description="Words to find, all of which must appear (in the title, location, description, "
-                    "categories or an attendee's name or address). Case and accents are ignored."
+                    "categories or an attendee's name or address). Case is ignored, accents are not."
                 ),
             ] = "",
             fields: Annotated[
@@ -310,8 +319,9 @@ def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
 
             Give a window (start and end as date-times) for a yes/no: `available` is true when nothing
             blocks it, and `busy` names what does. Busy blocks are merged; `free` lists the gaps.
-            Cancelled and 'free'-marked events never block. All-day events are listed separately and do
-            not block unless marked busy. A date-time `start` with no `end` checks one hour.
+            Cancelled and 'free'-marked events never block. All-day events (a holiday, a trip) do not block
+            either: they are listed in `all_day_events`, so judge them yourself. A date-time `start` with no
+            `end` checks one hour.
             """
             rng = resolve_range(
                 start,
@@ -411,6 +421,7 @@ def _freebusy_payload(app: App, fetched: Fetched, rng: Any, min_free_minutes: in
         notes.append("INCOMPLETE: some calendars could not be read, so free time may be overstated. See `errors`.")
     if fetched.cancelled_hidden:
         notes.append(f"{fetched.cancelled_hidden} cancelled event(s) were ignored.")
+    notes += unreadable_note(fetched)
     if notes:
         payload["notes"] = notes
     return payload

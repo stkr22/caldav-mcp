@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import copy
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
@@ -33,15 +34,17 @@ import recurring_ical_events
 from dateutil.rrule import rrulestr
 from icalendar import Alarm, Calendar, Event, vPeriod, vRecur
 
-from caldav_mcp.constants import UID_DOMAIN
+from caldav_mcp.constants import ICAL_VERSION, PRODID, UID_DOMAIN
 from caldav_mcp.errors import ToolInputError
 from caldav_mcp.events import format_value
 from caldav_mcp.inputs import check_span, is_all_day, midnight, shifted
+from caldav_mcp.sanitize import quoted
 
 SCOPES = ("series", "instance", "this_and_future")
 CLEARABLE = ("location", "description", "categories", "reminders", "rrule")
 _NEIGHBOURS = 5
 _SECOND = timedelta(seconds=1)
+_RULE_SEARCH = timedelta(days=366)
 
 
 @dataclass
@@ -203,11 +206,18 @@ def _replace_alarms(comp: Event, minutes: list[int]) -> None:
         comp.add_component(alarm)
 
 
+def _in_zone_of(value: date | datetime, old: date | datetime) -> date | datetime:
+    """Return *value* in the zone the event is kept in: a series follows the clock changes of its own zone."""
+    if isinstance(value, datetime) and isinstance(old, datetime) and old.tzinfo is not None:
+        return value.astimezone(old.tzinfo)
+    return value
+
+
 def _new_times(comp: Event, edits: Edits, tz: tzinfo) -> tuple[date | datetime, date | datetime]:
     old_start, old_end = comp.start, comp.end
-    start = edits.start if edits.start is not None else old_start
+    start = _in_zone_of(edits.start, old_start) if edits.start is not None else old_start
     if edits.end is not None:
-        end = edits.end
+        end = _in_zone_of(edits.end, old_start)
     elif edits.duration_minutes is not None:
         if is_all_day(start):
             raise ToolInputError("An all-day event has no duration; give a date-only `end` for its last day.")
@@ -220,8 +230,55 @@ def _new_times(comp: Event, edits: Edits, tz: tzinfo) -> tuple[date | datetime, 
     return start, end
 
 
+def _wall(value: date | datetime) -> datetime:
+    return value.replace(tzinfo=None) if isinstance(value, datetime) else datetime.combine(value, datetime.min.time())
+
+
+def _first_on_rule(comp: Event) -> datetime | None:
+    """Return the first wall-clock time within a year of the start that the rule gives, its end ignored."""
+    wall = _wall(comp.start)
+    endless = vRecur({k: v for k, v in (rule_of(comp) or {}).items() if k.upper() not in ("COUNT", "UNTIL")})
+    endless["UNTIL"] = [wall + _RULE_SEARCH]
+    return next(iter(rrulestr(f"RRULE:{endless.to_ical().decode()}", dtstart=wall)), None)
+
+
+def _check_starts_on_rule(comp: Event) -> None:
+    """Refuse a start the rule does not give: it would be a stray extra occurrence next to the rule's own."""
+    first = _first_on_rule(comp)
+    if first == _wall(comp.start):
+        return
+    hint = f" The first date it gives from then on is {first:%A %Y-%m-%d}." if first else ""
+    raise ToolInputError(
+        f"The repeat rule ({quoted(rule_text(comp))}) does not include the start, {comp.start:%A %Y-%m-%d}, so nothing "
+        f"was written.{hint} Give a `start` on the rule, or an `rrule` that matches the start."
+    )
+
+
+def _fit_until(comp: Event, tz: tzinfo) -> None:
+    """Write a requested UNTIL in the form the start calls for; a plain date includes that whole day."""
+    rule, start = rule_of(comp), comp.start
+    if rule is None or "UNTIL" not in rule:
+        return
+    until: Any = rule["UNTIL"][0]
+    if not isinstance(start, datetime):
+        until = until.date() if isinstance(until, datetime) else until
+    else:
+        zone = start.tzinfo or tz
+        if not isinstance(until, datetime):
+            until = midnight(until + timedelta(days=1), zone) - _SECOND
+        until = instant(until, zone)
+        if start.tzinfo is None:
+            until = until.astimezone(tz).replace(tzinfo=None)
+    if instant(until, tz) < instant(start, tz):
+        raise ToolInputError("The repeat rule's UNTIL is before the start, so the event would never take place.")
+    rule["UNTIL"] = [until]
+
+
 def apply_edits(comp: Event, edits: Edits, tz: tzinfo, now: datetime) -> None:
     """Apply *edits* to one VEVENT in place."""
+    # A stored series that never agreed with its own rule may still be moved.
+    moves_rule = edits.start is not None and rule_of(comp) is not None and "rrule" not in edits.clear
+    must_agree = edits.rrule is not None or (moves_rule and _first_on_rule(comp) == _wall(comp.start))
     if edits.touches_time():
         start, end = _new_times(comp, edits, tz)
         for name in ("dtstart", "dtend", "duration"):
@@ -238,15 +295,19 @@ def apply_edits(comp: Event, edits: Edits, tz: tzinfo, now: datetime) -> None:
         _replace_alarms(comp, edits.reminders)
     if edits.rrule is not None:
         _set(comp, "rrule", vRecur.from_ical(edits.rrule))
+        _fit_until(comp, tz)
+    if must_agree:
+        _check_starts_on_rule(comp)
     for name in edits.clear:
         if name == "reminders":
             _replace_alarms(comp, [])
         else:
             comp.pop(name, None)
-    _touch(comp, now)
+    touch(comp, now)
 
 
-def _touch(comp: Event, now: datetime) -> None:
+def touch(comp: Event, now: datetime) -> None:
+    """Record that the component was changed."""
     stamp = now.astimezone(UTC)
     _set(comp, "dtstamp", stamp)
     _set(comp, "last-modified", stamp)
@@ -335,12 +396,35 @@ def second_start(master: Event, tz: tzinfo) -> date | datetime | None:
 def stop_repeating(cal: Calendar, tz: tzinfo) -> list[str]:
     """Drop what only makes sense with a rule, and return the dates of the occurrences that went with it."""
     master, overrides = split(cal)
-    dropped = sorted({_starts_at(v, tz) for v in [*map(_rid, overrides), *_rdates(master)]})
+    dropped = [*map(_rid, overrides), *_rdates(master)]
     for override in overrides:
         cal.subcomponents.remove(override)
     master.pop("rdate", None)
     master.pop("exdate", None)
-    return [format_value(d.astimezone(tz), tz) for d in dropped]
+    return _listed(dropped, tz)
+
+
+def drop_orphans(cal: Calendar, tz: tzinfo) -> list[str]:
+    """Drop the exceptions to occurrences a new rule no longer has (they would still show), and return their dates."""
+    master, overrides = split(cal)
+    extra = {_starts_at(v, tz) for v in _rdates(master)}
+    orphans = []
+    for override in overrides:
+        rid = instant(_rid(override), tz)
+        following = next(_rule_starts(master, _rid(override), tz), None)
+        if rid not in extra and (following is None or instant(following, tz) != rid):
+            orphans.append(override)
+            cal.subcomponents.remove(override)
+    return _listed(map(_rid, orphans), tz)
+
+
+def exception_dates(cal: Calendar, tz: tzinfo) -> list[str]:
+    """Return the original starts of the occurrences that have values of their own."""
+    return _listed(map(_rid, parts(cal)[1]), tz)
+
+
+def _listed(values: Iterable[Any], tz: tzinfo) -> list[str]:
+    return [format_value(d.astimezone(tz), tz) for d in sorted({_starts_at(v, tz) for v in values})]
 
 
 def _shift_until(comp: Event, delta: timedelta) -> None:
@@ -361,9 +445,22 @@ def _shift_until(comp: Event, delta: timedelta) -> None:
 # --- scopes ------------------------------------------------------------------------------------------------------
 
 
+def _check_kind_change(master: Event, overrides: list[Event], edits: Edits) -> None:
+    """Refuse all-day <-> timed where exceptions or an UNTIL name occurrences by the old kind of start."""
+    if edits.start is None or is_all_day(edits.start) == is_all_day(master.start):
+        return
+    ends_by_date = "UNTIL" in (rule_of(master) or {}) and edits.rrule is None and "rrule" not in edits.clear
+    if overrides or master.get("exdate") is not None or master.get("rdate") is not None or ends_by_date:
+        raise ToolInputError(
+            "A series with changed, removed or extra occurrences, or an UNTIL date, cannot be switched between all-day "
+            "and timed: those would no longer match. Keep the kind of start, or create a new series instead."
+        )
+
+
 def edit_series(cal: Calendar, edits: Edits, tz: tzinfo, now: datetime) -> None:
     """Change the whole series, keeping its exceptions pointed at the right occurrences."""
     master, overrides = split(cal)
+    _check_kind_change(master, overrides, edits)
     old_start = master.start
     apply_edits(master, edits, tz, now)
     if edits.start is not None:
@@ -421,9 +518,9 @@ def exclude_instance(cal: Calendar, rid: date | datetime, tz: tzinfo) -> None:
 
 def _occurrences_before(master: Event, rid: date | datetime) -> int:
     start = master.start
-    anchor = start if isinstance(start, datetime) else datetime.combine(start, datetime.min.time())
+    anchor = start if isinstance(start, datetime) else _wall(start)
     rule = rrulestr(f"RRULE:{rule_text(master)}", dtstart=anchor)
-    limit = rid if isinstance(rid, datetime) else datetime.combine(rid, datetime.min.time())
+    limit = rid if isinstance(rid, datetime) else _wall(rid)
     if limit.tzinfo is None and anchor.tzinfo is not None:
         limit = limit.replace(tzinfo=anchor.tzinfo)
     return len(rule.between(anchor - _SECOND, limit, inc=False))
@@ -434,9 +531,7 @@ def _until_before(master: Event, rid: date | datetime, tz: tzinfo) -> date | dat
     if not isinstance(start, datetime):
         return (rid.date() if isinstance(rid, datetime) else rid) - timedelta(days=1)
     if start.tzinfo is None:
-        return (rid if isinstance(rid, datetime) else datetime.combine(rid, datetime.min.time())).replace(
-            tzinfo=None
-        ) - _SECOND
+        return _wall(rid) - _SECOND
     return instant(rid, tz) - _SECOND
 
 
@@ -491,8 +586,8 @@ def split_future(cal: Calendar, rid: date | datetime, edits: Edits, tz: tzinfo, 
     new_uid = f"{uuid.uuid4()}@{UID_DOMAIN}"
     length = _elapsed(master.start, master.end)
     fresh = Calendar()
-    fresh.add("prodid", "-//caldav-mcp//EN")
-    fresh.add("version", "2.0")
+    fresh.add("prodid", PRODID)
+    fresh.add("version", ICAL_VERSION)
     head = copy.deepcopy(template)
     _set(head, "uid", new_uid)
     for name in ("dtstart", "dtend", "duration", "exdate", "rrule"):
@@ -512,6 +607,7 @@ def split_future(cal: Calendar, rid: date | datetime, edits: Edits, tz: tzinfo, 
         moved = copy.deepcopy(override)
         _set(moved, "uid", new_uid)
         fresh.add_component(moved)
+    _check_kind_change(head, future_overrides, edits)
     apply_edits(head, edits, tz, now)
     if edits.start is not None:
         shift = _wall_delta(rid, head.start)
@@ -522,5 +618,5 @@ def split_future(cal: Calendar, rid: date | datetime, edits: Edits, tz: tzinfo, 
         _set_rdates(head, [_shift_rdate(v, shift) for v in _rdates(head)])
         if edits.rrule is None:
             _shift_until(head, shift)
-    _touch(master, now)
+    touch(master, now)
     return fresh

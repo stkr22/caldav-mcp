@@ -24,7 +24,7 @@ from typing import Any
 
 from caldav_mcp.sanitize import assess, defuse_auto_fetch, sanitize_short_text, sanitize_text, strip_invisible
 
-#: Fields a caller may request beyond the default ones.
+#: Every field beyond the default ones; the single read gives them all.
 INCLUDE_FIELDS = (
     "description",
     "attendees",
@@ -37,6 +37,8 @@ INCLUDE_FIELDS = (
     "created",
     "last_modified",
 )
+#: What a listing can add: expanding a repeating event drops its rule and ETag, so only the single read has those.
+LIST_INCLUDE_FIELDS = tuple(f for f in INCLUDE_FIELDS if f not in ("rrule", "etag"))
 _SECONDS_PER_MINUTE = 60
 # STATUS and PARTSTAT are enumerations; anything else is somebody's free text and is dropped.
 _STATUSES = frozenset({"TENTATIVE", "CONFIRMED", "CANCELLED"})
@@ -282,7 +284,7 @@ def _add_optional(out: dict[str, Any], view: EventView, include: frozenset[str])
     if "reminders" in include and view.reminders:
         out["reminders_minutes_before"] = view.reminders
     if "rrule" in include and view.rrule:
-        out["rrule"] = view.rrule
+        out["rrule"] = sanitize_short_text(view.rrule)
     if "etag" in include and view.etag:
         out["etag"] = view.etag
     if "url" in include and view.url:

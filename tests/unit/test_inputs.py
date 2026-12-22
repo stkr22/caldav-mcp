@@ -183,3 +183,19 @@ class TestNewEventWhen:
 
     def test_a_spring_forward_gap_time_does_not_crash(self):
         assert when("2027-03-28T02:30").start.astimezone(UTC).year == 2027
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "FREQ=WEEKLY;INTERVAL=0",
+        "FREQ=WEEKLY;INTERVAL=-1",
+        "FREQ=WEEKLY;INTERVAL=1,2",
+        "FREQ=MONTHLY;BYMONTHDAY=45",
+        "FREQ=YEARLY;BYMONTH=13",
+        "FREQ=MONTHLY;BYDAY=MO;BYSETPOS=0",
+    ],
+)
+def test_rule_numbers_out_of_range_are_refused(rule):
+    with pytest.raises(ToolInputError, match=r"INTERVAL|BY"):
+        rrule_field(rule)
