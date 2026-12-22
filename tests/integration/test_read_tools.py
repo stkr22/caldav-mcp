@@ -126,6 +126,112 @@ class TestRecurrence:
         ]
 
 
+def _override_only_series(summary: str = "") -> str:
+    """A master with no title and no rule, plus one changed occurrence that has the title."""
+    return ics(
+        timed("ov", summary, "20261203T100000", "20261203T110000"),
+        timed(
+            "ov",
+            "Changed",
+            "20261210T120000",
+            "20261210T130000",
+            "RECURRENCE-ID;TZID=Europe/Berlin:20261210T100000",
+        ),
+    )
+
+
+def _starts(agent, cal) -> list[str]:
+    answer = agent.call("caldav_get_events", start="2026-12-01", end="2026-12-31", calendars=[cal.id])
+    return [e["start"][:16] for e in answer["events"]]
+
+
+class TestGetEventByUidWithoutRrule:
+    def test_extra_dates_make_it_a_series(self, agent, cal):
+        cal.save_event(
+            ics(
+                timed(
+                    "rd",
+                    "Course",
+                    "20261201T100000",
+                    "20261201T110000",
+                    "RDATE;TZID=Europe/Berlin:20261208T100000,20261215T100000",
+                    "RDATE;VALUE=PERIOD:20261222T090000Z/PT1H",
+                )
+            )
+        )
+        answer = agent.call("caldav_get_event_by_uid", uid="rd")
+        assert answer["event"]["recurring"] is True
+        assert answer["series"]["extra_dates"] == [
+            "2026-12-08T10:00+01:00",
+            "2026-12-15T10:00+01:00",
+            "2026-12-22T10:00+01:00/2026-12-22T11:00+01:00",
+        ]
+        assert any("`scope`" in n and "`instance`" in n for n in answer["notes"])
+
+    def test_a_reported_extra_date_can_be_deleted_on_its_own(self, agent, cal):
+        cal.save_event(
+            ics(
+                timed(
+                    "rd",
+                    "Course",
+                    "20261201T100000",
+                    "20261201T110000",
+                    "RDATE;TZID=Europe/Berlin:20261208T100000,20261215T100000",
+                )
+            )
+        )
+        instance = agent.call("caldav_get_event_by_uid", uid="rd")["series"]["extra_dates"][0]
+        agent.call("caldav_delete_event", uid="rd", scope="instance", instance=instance)
+        assert _starts(agent, cal) == ["2026-12-01T10:00", "2026-12-15T10:00"]
+
+    def test_a_changed_occurrence_alone_makes_it_a_series(self, agent, cal):
+        cal.save_event(_override_only_series())
+        answer = agent.call("caldav_get_event_by_uid", uid="ov")
+        assert answer["event"]["recurring"] is True
+        assert [o["summary"] for o in answer["series"]["overrides"]] == ["Changed"]
+
+    def test_deleting_the_changed_occurrence_keeps_the_base_event(self, agent, cal):
+        cal.save_event(_override_only_series())
+        series = agent.call("caldav_get_event_by_uid", uid="ov")["series"]
+        instance = series["overrides"][0]["recurrence_id"]
+        agent.call("caldav_delete_event", uid="ov", scope="instance", instance=instance)
+        assert _starts(agent, cal) == ["2026-12-03T10:00"]
+
+    def test_the_base_event_cannot_be_removed_on_its_own(self, agent, cal):
+        cal.save_event(_override_only_series())
+        message = agent.fails("caldav_delete_event", uid="ov", scope="instance", instance="2026-12-03T10:00+01:00")
+        assert "scope='series'" in message
+        assert _starts(agent, cal) == ["2026-12-03T10:00", "2026-12-10T12:00"]
+
+    def test_the_listing_marks_the_base_event_as_repeating_too(self, agent, cal):
+        cal.save_event(_override_only_series())
+        answer = agent.call("caldav_get_events", start="2026-12-01", end="2026-12-31", calendars=[cal.id])
+        assert [e.get("recurring") for e in answer["events"]] == [True, True]
+
+    def test_changed_occurrences_without_a_base_event_stay_readable(self, agent, cal):
+        cal.save_event(
+            ics(
+                timed(
+                    "orph",
+                    "Invite",
+                    "20261203T100000",
+                    "20261203T110000",
+                    "RECURRENCE-ID;TZID=Europe/Berlin:20261203T100000",
+                )
+            )
+        )
+        answer = agent.call("caldav_get_event_by_uid", uid="orph")
+        assert answer["event"]["recurring"] is True and answer["series"]["overrides"]
+        # Writes refuse such a resource, so the answer must not tell the agent to pass `scope`.
+        assert any("cannot change or delete" in n for n in answer["notes"])
+
+    def test_a_single_event_is_not_a_series(self, agent, cal):
+        cal.save_event(ics(timed("one", "Once", "20261204T100000", "20261204T110000")))
+        answer = agent.call("caldav_get_event_by_uid", uid="one")
+        assert "recurring" not in answer["event"]
+        assert "series" not in answer and "notes" not in answer
+
+
 class TestShapeAndSize:
     def test_default_is_compact_and_include_adds_exactly_what_is_asked(self, agent, seeded):
         compact = agent.call("caldav_get_events", start="2026-11-26", calendars=[seeded.id])["events"][0]

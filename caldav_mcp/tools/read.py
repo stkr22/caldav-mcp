@@ -17,6 +17,8 @@ from caldav_mcp.filters import FILTER_FIELDS, FILTER_OPS, build_filter
 from caldav_mcp.inputs import check_uid
 from caldav_mcp.results import fenced_untrusted_result, untrusted_result
 from caldav_mcp.sanitize import sanitize_short_text, sanitize_text
+from caldav_mcp.series import events_of, is_recurring
+from caldav_mcp.session import CalendarInfo
 from caldav_mcp.tools.common import READ_ONLY, App, fetch_notes, guarded, parse_include, parse_limit
 
 SEARCH_DEFAULT_DAYS = 365
@@ -82,6 +84,37 @@ def _events_payload(
     if fetched.errors:
         payload["errors"] = fetched.errors
     return payload
+
+
+def _event_detail(info: CalendarInfo, resource: Any, tz: Any) -> tuple[dict[str, Any], EventView]:
+    """Describe one stored event in full; "repeats" is decided by the same rule the write tools use."""
+    components = events_of(resource.icalendar_instance)
+    overrides = [c for c in components if c.get("recurrence-id") is not None]
+    base = next((c for c in components if c.get("recurrence-id") is None), None)
+    master = base if base is not None else next(iter(overrides), None)
+    view = (
+        view_from_component(master, calendar=info.name, tz=tz, etag=str(resource.etag or ""), url=str(resource.url))
+        if master is not None
+        else None
+    )
+    if view is None:
+        raise ToolInputError("That event has no start time and cannot be read.")
+    view.recurring = base is None or is_recurring(base, overrides)
+    data: dict[str, Any] = {"event": shape(view, tz, frozenset(INCLUDE_FIELDS))}
+    notes: list[str] = []
+    if view.recurring:
+        data["series"] = series_detail(resource, tz)
+        notes.append(
+            "Only changed occurrences of a repeating event are stored here, without the series itself, so this "
+            "server cannot change or delete it."
+            if base is None
+            else "This event repeats: changing or deleting it needs `scope`, and `instance` for a single occurrence."
+        )
+    if not view.etag:
+        notes.append("The server returned no ETag, so edits to this event cannot be checked for concurrent changes.")
+    if notes:
+        data["notes"] = notes
+    return data, view
 
 
 def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
@@ -243,7 +276,11 @@ def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
                 str | None, Field(description="Calendar name or id, if known. Omit to look in all.")
             ] = None,
         ) -> ToolResult:
-            """Get one event in full, with its ETag, and for a recurring event its rule and exceptions.
+            """Get one event in full, with its ETag, and for a repeating event its `series`.
+
+            An event with `recurring: true` repeats by a rule, by extra dates or through changed occurrences;
+            `series` lists whichever it has. Changing or deleting it needs `scope`, plus `instance` (the
+            occurrence's `recurrence_id` or extra date) for a single occurrence.
 
             Also gives `created`, `last_modified` and `dtstamp` (UTC) when the event has them, which tells
             which of two similar events was written first. The uid may be given with or without its
@@ -254,26 +291,7 @@ def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
             """
             uid = check_uid(uid)
             info, resource = find_by_uid(app.session, app.session.resolve([calendar] if calendar else None), uid)
-            components = [c for c in resource.icalendar_instance.subcomponents if getattr(c, "name", "") == "VEVENT"]
-            master = next(
-                (c for c in components if c.get("recurrence-id") is None), components[0] if components else None
-            )
-            view = (
-                view_from_component(
-                    master, calendar=info.name, tz=cfg.tz, etag=str(resource.etag or ""), url=str(resource.url)
-                )
-                if master is not None
-                else None
-            )
-            if view is None:
-                raise ToolInputError("That event has no start time and cannot be read.")
-            data: dict[str, Any] = {"event": shape(view, cfg.tz, frozenset(INCLUDE_FIELDS))}
-            if view.recurring:
-                data["series"] = series_detail(resource, cfg.tz)
-            if not view.etag:
-                data["notes"] = [
-                    "The server returned no ETag, so edits to this event cannot be checked for concurrent changes."
-                ]
+            data, view = _event_detail(info, resource, cfg.tz)
             return fenced_untrusted_result(data, _fence_text(view, cfg.tz), flags_for(view))
 
     if "caldav_get_freebusy" in enabled:

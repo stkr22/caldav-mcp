@@ -321,9 +321,21 @@ def edit_instance(cal: Calendar, rid: date | datetime, edits: Edits, tz: tzinfo,
 
 
 def exclude_instance(cal: Calendar, rid: date | datetime, tz: tzinfo) -> None:
-    """Cancel one occurrence: drop its override, if any, and add an EXDATE so it does not regenerate."""
+    """Cancel one occurrence: drop its override, if any, and add an EXDATE so it does not regenerate.
+
+    Without a rule or extra dates nothing regenerates, so no EXDATE is written (servers may then hide the
+    base event itself), and the base event cannot be removed separately from the whole resource.
+    """
     master, overrides = split(cal)
     override = find_override(overrides, rid, tz)
+    if master.get("rrule") is None and master.get("rdate") is None:
+        if override is None or instant(rid, tz) == instant(master.start, tz):
+            raise ToolInputError(
+                "That is the base event, which cannot be removed on its own; nothing was deleted. "
+                "Use scope='series' to delete it together with its changed occurrences."
+            )
+        cal.subcomponents.remove(override)
+        return
     if override is not None:
         cal.subcomponents.remove(override)
     if instant(rid, tz) not in {instant(d, tz) for d in _exdates(master)}:
