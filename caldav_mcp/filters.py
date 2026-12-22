@@ -20,8 +20,9 @@ is the meaning.
 Pushed down only when the server would provably agree: ``contains`` semantics on a
 text property, an ASCII-only term (RFC 4791's ``i;ascii-casemap`` folds ASCII case
 and nothing else, so "Zahnärztin" would be missed by a server that "matched"),
-and no ``\\``, ``,`` or ``;`` (stored escaped; servers differ on which side they
-compare).
+no ``\\``, ``,`` or ``;`` (stored escaped; servers differ on which side they
+compare), and nothing "\u00df" or a ligature may stand for ("strasse" matches "Stra\u00dfe"
+here and not there).
 """
 
 from __future__ import annotations
@@ -46,6 +47,8 @@ MAX_QUERY_TERMS = 8
 MAX_VALUE_LENGTH = 512
 
 _UNSAFE_FOR_WIRE = re.compile(r"[\\,;]")
+# What may be (part of) a folded "\u00df", "\ufb00", "\ufb01" or "\ufb02"; a term can also begin or end inside one.
+_FOLDED_FROM_NON_ASCII = re.compile(r"ss|^s|s$|f[fil]|^[fil]|f$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -204,6 +207,9 @@ def _pushable(leaf: Leaf, reasons: list[str]) -> bool:
         reasons.append(
             "a term with a backslash, comma or semicolon is matched here, because servers disagree on escaping"
         )
+        return False
+    if _FOLDED_FROM_NON_ASCII.search(leaf.value):
+        reasons.append("a term that may be spelled with \u00df or a ligature is matched here, as servers miss those")
         return False
     return True
 

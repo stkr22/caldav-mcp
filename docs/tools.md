@@ -41,8 +41,8 @@ value that became an all-day event would be a silent wrong answer.
 | `recurring`, `recurrence_id` | Occurrences of a repeating event. **`recurrence_id` is what `instance` takes.** |
 | `flags` | Text that looks like an attempt to instruct you (`instruction-override`, `calendar-command`, ...). |
 
-More, on request, via `include`: `description`, `attendees`, `organizer`, `categories`, `reminders`, `rrule`,
-`etag`, `url`, `created`, `last_modified` (or `all`; the last two are server-side write times in UTC, with `dtstamp` alongside `created`). Titles, locations and descriptions are cleaned and capped (400 and 2,000 characters).
+More, on request, via `include`: `description`, `attendees`, `organizer`, `categories`, `reminders`,
+`url`, `created`, `last_modified` (or `all`; `rrule` and `etag` come only from `caldav_get_event_by_uid`; the last two are server-side write times in UTC, with `dtstamp` alongside `created`). Titles, locations and descriptions are cleaned and capped (400 and 2,000 characters).
 
 **Answers say what they did.** Every list has `range` (resolved start, end, zone and a labelled sentence), `now`,
 `calendars` searched, `total`, `count`, and `notes` for: truncation, hidden cancelled events, unreadable events,
@@ -80,7 +80,7 @@ An empty list is explained: `"notes":["No events in this range in 'Personal'."]`
 With neither `query` nor `where` it lists the range like `caldav_get_events` and says so in `notes`.
 
 * `query`: words that must **all** appear, each in any of `summary, location, description, categories, attendee`
-  (attendee = name or address). Case-insensitive, Unicode-folded. `fields` restricts which.
+  (attendee = name or address). Case-insensitive, Unicode-folded (`strasse` finds `Straße`), but accents count: `Muller` does not find `Müller`. `fields` restricts which.
 * `where`: `{"all": [...], "any": [...], "none": [...]}` of `{field, op, value}`; fields `summary, location,
   description, categories, attendee, organizer, status`; ops `contains, equals, starts_with, ends_with, exists,
   missing` (`exists`/`missing` take no value). `none` means *no* value matches.
@@ -90,7 +90,7 @@ With neither `query` nor `where` it lists the range like `caldav_get_events` and
 
 **Where matching happens.** The time range is always a server query. Text conditions are pushed to the server
 only when it will provably agree: `contains` on summary, location, description or categories at the top level of an
-AND, with an ASCII term and no `\ , ;` (RFC 4791 folds ASCII case only, so `Zahnärztin` is never trusted to the
+AND, with an ASCII term, no `\ , ;` and nothing `ß` or a ligature could stand for (RFC 4791 folds ASCII case only, so `Zahnärztin` is never trusted to the
 server). Everything is then re-checked here, so the answer is exact either way. `search.path` is one of:
 
 * `server (time range and text), re-checked locally`
@@ -140,12 +140,14 @@ returns periods without titles; `caldav-mcp-probe` reports whether the server of
 * Date-time `start`: a timed event of one hour unless `end`/`duration_minutes`. Date-only `start`: an all-day event;
   a date-only `end` is its last day.
 * `rrule` is validated (`FREQ` DAILY/WEEKLY/MONTHLY/YEARLY, `INTERVAL, COUNT, UNTIL, BYDAY, BYMONTHDAY, BYMONTH,
-  BYSETPOS, BYYEARDAY, BYWEEKNO, WKST`; `COUNT` up to 1000).
+  BYSETPOS, BYYEARDAY, BYWEEKNO, WKST`; `COUNT` up to 1000). `UNTIL=20261231` includes that day. A `start` the rule does
+  not include is refused, naming the first date that fits.
 * `calendar` defaults to `CALDAV_DEFAULT_CALENDAR`, else the only calendar, else the call is refused with the list.
 * Returns `{"created": true, "event": {... "etag": ...}, "conflicts": [...], "notes": [...]}`; the event is read back
   from the server. `conflicts` are timed events in any calendar that overlap, and `similar` are events in the target calendar with
   the same start, end and repeat rule (any title, with their `created`). Both list what already existed at create
-  time, including events another client created at the same moment; neither blocks, the agent decides.
+  time, including events another client created at the same moment; neither blocks, the agent decides. For a repeating
+  event only the first occurrence is checked for conflicts, and a calendar that could not be read is named in `notes`.
 * A second identical create (same title, start, end and repeat rule) returns
   `{"created": false, "reason": ..., "event": ...}` and writes nothing, so a retry after a timeout cannot duplicate.
   `check_conflicts=false` skips `conflicts` and `similar`, never this check.
@@ -158,7 +160,11 @@ returns periods without titles; `caldav-mcp-probe` reports whether the server of
 * **Only the fields given change.** The whole stored event is read, edited and written back; overrides, alarms,
   attendees and properties this server does not know survive.
 * Moving `start` keeps the length; `end` alone keeps the start; `duration_minutes` resizes.
-  A date-only `start` turns the event all-day, a date-time `start` turns it back.
+  A date-only `start` turns the event all-day, a date-time `start` turns it back (refused for a series with exceptions
+  or an UNTIL date). The event stays in the time zone it is stored in.
+* Moving a series to another weekday needs the matching `rrule` as well when the rule names the old day (`BYDAY=MO`);
+  without it the call is refused. A new rule drops changed occurrences it no longer covers, and `notes` lists them.
+* `notes` also lists changed occurrences that keep their own values after a `series` or `this_and_future` edit.
 * `clear: ["location", "description", "categories", "reminders", "rrule"]` removes fields. An empty string is
   refused (it would be ambiguous); setting and clearing the same field is refused; an update that changes nothing
   is an error.
@@ -209,6 +215,6 @@ again (and says if it could not). Refused when the uid already exists in the tar
 ## caldav_add_attendee, caldav_remove_attendee
 
 `uid`, `email`, plus for add `name`, `role`; `scope="series"` for a repeating event (attendees apply to all
-occurrences, changed ones included), `etag`, `calendar`. Addresses are validated; adding someone already present changes nothing; removing
+occurrences, changed ones included), `etag`, `calendar`. Addresses are validated; adding someone already present writes nothing; removing
 someone absent lists who is there. **A server with scheduling may email an invitation when an attendee is added**
 (`caldav-mcp-probe` reports `scheduling_advertised`); leave these tools off unless you want that.

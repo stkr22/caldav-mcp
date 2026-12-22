@@ -5,7 +5,7 @@ have?" *before* anything is registered - and under read-only mode the write
 tools are never registered at all. Deriving the catalogue from what reached
 ``mcp.tool`` would make ``CALDAV_ALLOW_TOOLS=caldav_delete_event`` report an
 unknown tool in read-only mode, which is wrong: the tool exists and read-only is
-suppressing it. ``tests/unit/test_catalogue.py`` asserts these lists and the
+suppressing it. ``tests/unit/test_toolfilter.py`` asserts these lists and the
 registered tools are the same set.
 """
 

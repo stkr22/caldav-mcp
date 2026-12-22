@@ -15,6 +15,7 @@ from caldav_mcp.inputs import (
     MAX_LOCATION,
     MAX_SUMMARY,
     categories_field,
+    check_duration,
     end_exclusive,
     new_event_when,
     parse_value,
@@ -89,6 +90,7 @@ def _edits(
         raise ToolInputError(f"{', '.join(both)} is both set and listed in `clear`; do one or the other.")
     if end is not None and duration_minutes is not None:
         raise ToolInputError("Give `end` or `duration_minutes`, not both.")
+    check_duration(duration_minutes)
     edits = Edits(
         summary=text_field(summary, "summary", MAX_SUMMARY),
         location=text_field(location, "location", MAX_LOCATION),
@@ -145,7 +147,7 @@ def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
                 str | None,
                 Field(
                     description="Repeat rule, e.g. 'FREQ=WEEKLY;BYDAY=MO,WE;COUNT=10' or 'FREQ=YEARLY'. "
-                    "Omit for a one-off."
+                    "UNTIL=20261231 includes that day. `start` must be a date the rule gives. Omit for a one-off."
                 ),
             ] = None,
             check_conflicts: Annotated[
@@ -198,7 +200,13 @@ def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
             description: Annotated[str | None, Field(description="New notes.")] = None,
             categories: Annotated[list[str] | None, Field(description="New category labels (replaces).")] = None,
             reminders_minutes_before: Reminders = None,
-            rrule: Annotated[str | None, Field(description="New repeat rule (series or this_and_future only).")] = None,
+            rrule: Annotated[
+                str | None,
+                Field(
+                    description="New repeat rule (series or this_and_future only). Give it too when `start` moves to "
+                    "another weekday or day than the rule names."
+                ),
+            ] = None,
             clear: Annotated[
                 list[str] | None,
                 Field(

@@ -231,3 +231,13 @@ class TestWriteTimes:
     def test_absent_properties_are_left_out(self):
         out = shape(view(timed()), BERLIN, frozenset({"created", "last_modified"}))
         assert "created" not in out and "last_modified" not in out
+
+
+def test_a_rule_is_third_party_text_too():
+    view = view_from_component(
+        timed("T", "20261126T100000", "20261126T110000", "RRULE:FREQ=DAILY;X-NOTE=![x](http://evil.example/a)"),
+        calendar="c",
+        tz=BERLIN,
+    )
+    assert view is not None
+    assert "![" not in shape(view, BERLIN, frozenset({"rrule"}))["rrule"]

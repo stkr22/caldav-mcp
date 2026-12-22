@@ -13,6 +13,7 @@ all-day event, so they are refused, and the error says what today is.
 
 from __future__ import annotations
 
+import contextlib
 import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
@@ -51,9 +52,17 @@ _RRULE_KEYS = frozenset(
         "WKST",
     }
 )
+#: Largest absolute value of the numeric parts; only the BY* parts except BYMONTH may be negative.
+_RRULE_LIMITS = {
+    "INTERVAL": 1000,
+    "BYMONTH": 12,
+    "BYMONTHDAY": 31,
+    "BYSETPOS": 366,
+    "BYYEARDAY": 366,
+    "BYWEEKNO": 53,
+}
 _FREQUENCIES = frozenset({"DAILY", "WEEKLY", "MONTHLY", "YEARLY"})
 MAX_RRULE_COUNT = 1000
-_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 def text_field(
@@ -137,7 +146,7 @@ def rrule_field(value: str | None) -> str | None:
     if problem or rule is None:
         raise ToolInputError(
             f"rrule {quoted(value, 80)!r} is not usable: {problem or 'not a valid rule'}. "
-            "Example: FREQ=WEEKLY;BYDAY=MO,WE;COUNT=10 (or UNTIL=20261231T000000Z)."
+            "Example: FREQ=WEEKLY;BYDAY=MO,WE;COUNT=10 (or UNTIL=20261231, that day included)."
         )
     return rule.to_ical().decode()
 
@@ -155,6 +164,15 @@ def _rrule_problem(rule: vRecur | None) -> str:
     count = rule.get("COUNT", [1])[0]
     if not 1 <= int(count) <= MAX_RRULE_COUNT:
         return f"COUNT must be between 1 and {MAX_RRULE_COUNT}"
+    return _number_problem(rule)
+
+
+def _number_problem(rule: vRecur) -> str:
+    for name, limit in _RRULE_LIMITS.items():
+        lowest = 1 if name in ("INTERVAL", "BYMONTH") else -limit
+        values = [int(v) for v in rule.get(name, [])]
+        if any(v == 0 or not lowest <= v <= limit for v in values) or (name == "INTERVAL" and len(values) > 1):
+            return f"{name} is out of range"
     return ""
 
 
@@ -170,16 +188,16 @@ class When:
 def parse_value(raw: str, tz: tzinfo, today: str, name: str) -> date | datetime:
     """Parse one exact ISO date or date-time; words such as "tomorrow" are refused with a pointer to today."""
     text = raw.strip()
+    with contextlib.suppress(ValueError):  # every spelling of a plain date (also 20261128) means the day, not midnight
+        return date.fromisoformat(text)
     try:
-        if _ISO_DATE.fullmatch(text):
-            return date.fromisoformat(text)
         parsed = datetime.fromisoformat(text)
-    except ValueError:
+        return parsed.replace(tzinfo=tz) if parsed.tzinfo is None else parsed.astimezone(tz)
+    except ValueError, OverflowError:
         raise ToolInputError(
             f"{name} {quoted(raw, 60)!r} is not an exact ISO date (2026-11-28) or date-time (2026-11-28T15:00). "
             f"Words such as 'tomorrow' are not accepted for writes; work out the date from today ({today})."
         ) from None
-    return parsed.replace(tzinfo=tz) if parsed.tzinfo is None else parsed.astimezone(tz)
 
 
 def is_all_day(value: date | datetime) -> bool:
@@ -217,6 +235,12 @@ def check_span(start: date | datetime, end: date | datetime) -> None:
         raise ToolInputError(f"An event can last at most {MAX_DURATION_DAYS} days.")
 
 
+def check_duration(minutes: int | None) -> None:
+    """Refuse a length no event can have."""
+    if minutes is not None and not 1 <= minutes <= MAX_DURATION_DAYS * 1440:
+        raise ToolInputError(f"duration_minutes must be between 1 and {MAX_DURATION_DAYS * 1440}.")
+
+
 def new_event_when(start: str, end: str | None, duration_minutes: int | None, *, tz: tzinfo, today: str) -> When:
     """Resolve a new event's times.
 
@@ -228,8 +252,7 @@ def new_event_when(start: str, end: str | None, duration_minutes: int | None, *,
     first = parse_value(start, tz, today, "start")
     if end and duration_minutes is not None:
         raise ToolInputError("Give `end` or `duration_minutes`, not both.")
-    if duration_minutes is not None and not 1 <= duration_minutes <= MAX_DURATION_DAYS * 1440:
-        raise ToolInputError(f"duration_minutes must be between 1 and {MAX_DURATION_DAYS * 1440}.")
+    check_duration(duration_minutes)
     if is_all_day(first):
         if duration_minutes is not None:
             raise ToolInputError("An all-day event has no duration; give a date-only `end` for its last day.")

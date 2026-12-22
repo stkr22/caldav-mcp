@@ -180,11 +180,11 @@ class TestServerPlan:
             where={
                 "all": [
                     {"field": "summary", "op": "contains", "value": "dentist"},
-                    {"field": "location", "op": "contains", "value": "praxis"},
+                    {"field": "location", "op": "contains", "value": "bathroom"},
                 ]
             }
         )
-        assert plan.terms == [("summary", "dentist"), ("location", "praxis")] and plan.exact
+        assert plan.terms == [("summary", "dentist"), ("location", "bathroom")] and plan.exact
 
     def test_equals_is_pushed_as_a_superset_but_never_exact(self):
         plan = self.plan(where={"all": [{"field": "summary", "op": "equals", "value": "dentist"}]})

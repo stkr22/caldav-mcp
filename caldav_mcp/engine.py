@@ -192,7 +192,7 @@ def series_detail(resource: Any, tz: tzinfo, now: datetime) -> dict[str, Any]:
     master = next((c for c in components if c.get("recurrence-id") is None), None)
     detail: dict[str, Any] = {}
     if master is not None and master.get("rrule") is not None:
-        detail["rrule"] = master["rrule"].to_ical().decode()
+        detail["rrule"] = sanitize_short_text(master["rrule"].to_ical().decode())
     for key, name in (("extra_dates", "rdate"), ("excluded", "exdate")):
         values = _listed_dates(master, name, tz) if master is not None else []
         if values:

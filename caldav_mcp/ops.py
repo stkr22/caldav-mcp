@@ -16,11 +16,13 @@ Principles, each tied to a way an agent's write goes wrong:
 
 from __future__ import annotations
 
+import functools
 import logging
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
-from typing import Any
+from typing import Any, Concatenate
 
 from caldav.lib import error as dav
 from caldav.search import CalDAVSearcher
@@ -38,9 +40,11 @@ from caldav_mcp.series import (
     SCOPES,
     Edits,
     apply_edits,
+    drop_orphans,
     edit_instance,
     edit_series,
     events_of,
+    exception_dates,
     exclude_instance,
     find_override,
     instant,
@@ -53,6 +57,7 @@ from caldav_mcp.series import (
     split,
     split_future,
     stop_repeating,
+    touch,
     truncate_before,
 )
 from caldav_mcp.session import CalendarInfo
@@ -63,6 +68,18 @@ log = logging.getLogger("caldav-mcp")
 _MOVE_FALLBACK_STATUSES = frozenset({400, 403, 405, 415, 501})
 _MOVE_OK = frozenset({201, 204})
 _MAX_CONFLICTS = 10
+_FORBIDDEN = 403
+
+
+def _exclusive[**P, T](fn: Callable[Concatenate[App, P], T]) -> Callable[Concatenate[App, P], T]:
+    """Hold the connection for a whole write, so two identical creates sent at once cannot both find nothing."""
+
+    @functools.wraps(fn)
+    def wrapper(app: App, *args: P.args, **kwargs: P.kwargs) -> T:
+        with app.session.operation():
+            return fn(app, *args, **kwargs)
+
+    return wrapper
 
 
 @dataclass
@@ -128,7 +145,7 @@ def choose_scope(
             )
         return "series"
     if scope is None:
-        rule = rule_text(master) or "extra dates"
+        rule = quoted(rule_text(master)) or "extra dates"
         raise ToolInputError(
             f"This event repeats ({rule}), so say what to {action}: scope='series' (every occurrence), "
             "scope='instance' (one occurrence; pass `instance`, its recurrence_id from caldav_get_events), or "
@@ -204,11 +221,15 @@ def conflicts_for(app: App, when: When, exclude_uid: str) -> tuple[list[dict[str
         return [], ["The conflict check could not run; the event was created anyway."]
     clashes = [v for v in found.views if v.uid != exclude_uid and not v.all_day and not v.transparent]
     shaped = [shape(v, cfg.tz) for v in clashes[:_MAX_CONFLICTS]]
+    notes = []
+    if found.errors:
+        names = ", ".join(repr(e["calendar"]) for e in found.errors)
+        notes.append(f"INCOMPLETE: calendar(s) {names} could not be read, so conflicts there are unknown.")
     note = (
         f"Overlaps {len(clashes)} event(s) that already existed when this one was created, including any another "
         "client created at the same moment; see `conflicts`. Nothing was rejected: you decide whether it is a problem."
     )
-    return shaped, ([note] if clashes else [])
+    return shaped, [*notes, *([note] if clashes else [])]
 
 
 def _rule_parts(rule: str) -> frozenset[str]:
@@ -220,10 +241,8 @@ def existing_at(app: App, info: CalendarInfo, when: When) -> list[EventView]:
     cfg = app.config
     window = window_for(when, cfg.tz, cfg.tz_name)
     searcher = CalDAVSearcher(event=True, start=window.start, end=window.end, expand=False)
-    with app.session.operation():
-        found = searcher.search(info.handle)
     views = []
-    for resource in found:
+    for resource in searcher.search(info.handle):
         master, overrides = parts(resource.icalendar_instance)
         view = view_from_component(master if master is not None else overrides[0], calendar=info.name, tz=cfg.tz)
         if view is not None and not view.cancelled:
@@ -246,13 +265,10 @@ def similar_to(app: App, existing: list[EventView], rrule: str | None) -> tuple[
 def _same_times(view: EventView, when: When, tz: tzinfo) -> bool:
     # A requested end is exclusive; an all-day view stores its last day, inclusive.
     last = when.end - timedelta(days=1) if view.all_day and not isinstance(when.end, datetime) else when.end  # type: ignore[operator]
-    return view.start_instant(tz) == _as_instant(when.start, tz) and view.end_instant(tz) == _as_instant(last, tz)
+    return instant(view.start, tz) == instant(when.start, tz) and instant(view.end, tz) == instant(last, tz)
 
 
-def _as_instant(value: date | datetime, tz: tzinfo) -> datetime:
-    return value.astimezone(tz) if isinstance(value, datetime) else midnight(value, tz)
-
-
+@_exclusive
 def create(
     app: App, *, info: CalendarInfo, summary: str, when: When, extras: dict[str, Any], check_conflicts: bool
 ) -> dict[str, Any]:
@@ -264,7 +280,7 @@ def create(
     notes: list[str] = []
     conflicts: list[dict[str, Any]] = []
     similar: list[dict[str, Any]] = []
-    rule = _rule_parts(extras.get("rrule") or "")
+    rule = _rule_parts(rule_text(events_of(cal)[0]))  # as stored, so that a retry compares equal
     same = [v for v in existing_at(app, info, when) if _same_times(v, when, cfg.tz) and _rule_parts(v.rrule) == rule]
     duplicate = next((v for v in same if fold(v.summary) == fold(summary)), None)
     if duplicate is not None:
@@ -278,8 +294,9 @@ def create(
         conflicts, notes = conflicts_for(app, when, uid)
         similar, similar_notes = similar_to(app, same, extras.get("rrule"))
         notes += similar_notes
-    with app.session.operation():
-        info.handle.save_event(cal.to_ical().decode("utf-8"), no_overwrite=True)
+        if rule and not when.all_day:
+            notes.append("Only the first occurrence was checked for conflicts.")
+    info.handle.save_event(cal.to_ical().decode("utf-8"), no_overwrite=True)
     stored = locate(app, uid, info.id)
     view = view_from_component(
         split(stored.resource.icalendar_instance)[0], calendar=info.name, tz=cfg.tz, etag=stored.etag
@@ -300,6 +317,7 @@ def create(
 # --- update ------------------------------------------------------------------------------------------------------
 
 
+@_exclusive
 def update(
     app: App, found: Located, *, scope: str | None, instance: str | None, etag: str | None, edits: Edits
 ) -> dict[str, Any]:
@@ -327,15 +345,27 @@ def update(
         if "rrule" in edits.clear and chosen != "instance":
             dropped = stop_repeating(new_resource or cal, cfg.tz)
             if dropped:
-                listed = ", ".join(dropped[:_MAX_CONFLICTS]) + (", ..." if len(dropped) > _MAX_CONFLICTS else "")
                 notes.append(
                     f"The event no longer repeats, so {len(dropped)} changed or extra occurrence(s) were removed "
-                    f"(originally at {listed})."
+                    f"(originally at {_listed(dropped)})."
                 )
+        elif edits.rrule is not None:
+            dropped = drop_orphans(new_resource or cal, cfg.tz)
+            if dropped:
+                notes.append(
+                    f"The new rule has no occurrence at {_listed(dropped)}, so the {len(dropped)} change(s) made to "
+                    "single occurrences there were removed."
+                )
+        kept = exception_dates(new_resource or cal, cfg.tz) if chosen != "instance" else []
+        if kept:
+            notes.append(
+                f"{len(kept)} occurrence(s) changed on their own before keep their own values: {_listed(kept)}. "
+                "Change them with scope='instance' if they should follow."
+            )
         cal.add_missing_timezones()
     affected_uid = str(master["uid"])
     if new_resource is not None:
-        affected_uid = _save_split(app, found, new_resource)
+        affected_uid = _save_split(found, new_resource)
     else:
         found.resource.save(increase_seqno=False)
     stored = locate(app, affected_uid, found.info.id)
@@ -345,6 +375,10 @@ def update(
         **_describe(app, stored, rid if chosen == "instance" else None),
         "notes": notes,
     }
+
+
+def _listed(dates: list[str]) -> str:
+    return ", ".join(dates[:_MAX_CONFLICTS]) + (", ..." if len(dates) > _MAX_CONFLICTS else "")
 
 
 def _refuse_later_start(master: Event, start: date | datetime, tz: tzinfo) -> None:
@@ -367,11 +401,10 @@ def _is_first(master: Event, rid: date | datetime, tz: tzinfo) -> bool:
     return instant(master.start, tz) == instant(rid, tz)
 
 
-def _save_split(app: App, found: Located, fresh: Calendar) -> str:
+def _save_split(found: Located, fresh: Calendar) -> str:
     """Create the new series first, then shorten the old one; undo the first if the second fails."""
     new_uid = str(split(fresh)[0]["uid"])
-    with app.session.operation():
-        found.info.handle.save_event(fresh.to_ical().decode("utf-8"), no_overwrite=True)
+    found.info.handle.save_event(fresh.to_ical().decode("utf-8"), no_overwrite=True)
     try:
         found.resource.save(increase_seqno=False)
     except Exception:
@@ -402,6 +435,7 @@ def _describe(app: App, stored: Located, rid: date | datetime | None) -> dict[st
 # --- delete ------------------------------------------------------------------------------------------------------
 
 
+@_exclusive
 def delete(app: App, found: Located, *, scope: str | None, instance: str | None, etag: str | None) -> dict[str, Any]:
     """Delete the event, one occurrence, or an occurrence and everything after it."""
     cfg = app.config
@@ -425,6 +459,7 @@ def delete(app: App, found: Located, *, scope: str | None, instance: str | None,
                 exclude_instance(editable, rid, cfg.tz)
             elif rid is not None:
                 truncate_before(editable, rid, cfg.tz)
+            touch(split(editable)[0], app.now())
         found.resource.save(increase_seqno=False)
         if chosen == "this_and_future" and rid is not None:
             removed = {**removed, "from_occurrence": format_value(rid, cfg.tz)}
@@ -441,6 +476,7 @@ def _delete_resource(found: Located) -> None:
 # --- move --------------------------------------------------------------------------------------------------------
 
 
+@_exclusive
 def move(app: App, found: Located, target: CalendarInfo) -> dict[str, Any]:
     """Move the event to *target*, keeping its UID; WebDAV MOVE where the server has it, else copy and delete."""
     if found.info.id == target.id:
@@ -455,17 +491,22 @@ def move(app: App, found: Located, target: CalendarInfo) -> dict[str, Any]:
             raise ConflictError("An event with this uid already exists in the target calendar; nothing was moved.")
         filename = str(found.resource.url).rstrip("/").rsplit("/", 1)[-1]
         destination = f"{target.url.rstrip('/')}/{filename}"
-        response = client.request(
-            str(found.resource.url), "MOVE", headers={"Destination": destination, "Overwrite": "F"}
-        )
-        if response.status in _MOVE_OK:
+        try:
+            status = client.request(
+                str(found.resource.url), "MOVE", headers={"Destination": destination, "Overwrite": "F"}
+            ).status
+        except dav.AuthorizationError as exc:  # raised for 401 and 403; a server may forbid just this method
+            if exc.status != _FORBIDDEN:
+                raise
+            status = _FORBIDDEN
+        if status in _MOVE_OK:
             method = "MOVE"
-        elif response.status == 412:  # noqa: PLR2004
+        elif status == 412:  # noqa: PLR2004
             raise ConflictError("The destination already holds an event with that name; nothing was moved.")
-        elif response.status in _MOVE_FALLBACK_STATUSES:
+        elif status in _MOVE_FALLBACK_STATUSES:
             method = _copy_then_delete(found, target)
         else:
-            raise dav.DAVError(url=str(found.resource.url), reason=f"MOVE answered {response.status}")
+            raise dav.DAVError(url=str(found.resource.url), reason=f"MOVE answered {status}")
     app.session.invalidate()
     moved = locate(app, uid, target.id)
     return {
@@ -492,7 +533,7 @@ def _copy_then_delete(found: Located, target: CalendarInfo) -> str:
         except Exception:
             undone = "The copy in the target could NOT be removed; the event now exists in both calendars."
         raise ConflictError(f"Deleting the original failed after copying. {undone}") from None
-    return "copy then delete (the server has no MOVE)"
+    return "copy then delete (the server does not offer MOVE)"
 
 
 # --- attendees ---------------------------------------------------------------------------------------------------
@@ -507,6 +548,7 @@ def _address(person: Any) -> str:
     return str(person).lower().removeprefix("mailto:")
 
 
+@_exclusive
 def change_attendee(
     app: App, found: Located, *, email: str, add: bool, name: str | None, role: str, scope: str | None, etag: str | None
 ) -> dict[str, Any]:
@@ -534,6 +576,7 @@ def change_attendee(
                 if name:
                     person.params["CN"] = vText(name)
                 comp.add("attendee", person, encode=False)
+                touch(comp, app.now())
         else:
             if len(lacking) == len(listed):
                 everyone = sorted({_address(a) for _, current in listed for a in current})
@@ -546,8 +589,10 @@ def change_attendee(
                 for person in current:
                     if _address(person) != address:
                         comp.add("attendee", person, encode=False)
+                touch(comp, app.now())
         cal.add_missing_timezones()
-    found.resource.save(increase_seqno=False)
+    if lacking or not add:  # writing an unchanged event could still make the server send invitations again
+        found.resource.save(increase_seqno=False)
     stored = locate(app, str(master["uid"]), found.info.id)
     shaped = _describe(app, stored, None)
     view = view_from_component(split(stored.resource.icalendar_instance)[0], calendar=stored.info.name, tz=cfg.tz)

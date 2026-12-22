@@ -25,10 +25,10 @@ MAX_TEXT_CHARS = 2_000
 #: Cap on a single-line field (title, location, attendee name).
 MAX_SHORT_TEXT_CHARS = 400
 
-# Zero-width, directional-override and Unicode "tag" characters: invisible to a
+# Zero-width, directional-override, Unicode "tag" and supplementary variation-selector characters: invisible to a
 # human reading the title, not to the model.
 _INVISIBLE = re.compile(
-    r"[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\U000e0000-\U000e007f]"
+    r"[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\U000e0000-\U000e01ef]"
 )
 # C0/C1 controls except tab and newline. CR is removed on purpose: a lone CR
 # renders as a fresh line and could overwrite a datamark.
@@ -175,6 +175,7 @@ def sanitize_text(text: str, max_chars: int = MAX_TEXT_CHARS) -> str:
     """
     folded = unicodedata.normalize("NFKC", text)
     cleaned = defuse_auto_fetch(strip_invisible(folded)[: max_chars * _PRE_CUT])
+    cleaned = re.sub(r"[\u2028\u2029]", "\n", cleaned)  # else a line could start without its datamark
     cleaned = re.sub(r"[ \t]+", " ", cleaned)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
     if len(cleaned) > max_chars:

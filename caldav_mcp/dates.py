@@ -130,7 +130,7 @@ def _parse_bound(raw: str, now: datetime, tz: tzinfo, week_start: int) -> _Bound
         return _Bound(_midnight(span[0], tz), _midnight(span[1], tz), is_span=True)
     try:
         return _parse_iso(text, tz)
-    except ValueError:
+    except ValueError, OverflowError:  # an "open" end such as 9999-12-31 overflows
         raise ToolInputError(
             f"Could not read {quoted(raw, 60)!r} as a date or time. Use an ISO date (2026-11-28), an ISO "
             f"date-time (2026-11-28T15:00 or with an offset such as +01:00), or one of: {KEYWORDS}."
