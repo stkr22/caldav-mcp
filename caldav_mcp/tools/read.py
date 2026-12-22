@@ -86,7 +86,7 @@ def _events_payload(
     return payload
 
 
-def _event_detail(info: CalendarInfo, resource: Any, tz: Any) -> tuple[dict[str, Any], EventView]:
+def _event_detail(info: CalendarInfo, resource: Any, tz: Any, now: datetime) -> tuple[dict[str, Any], EventView]:
     """Describe one stored event in full; "repeats" is decided by the same rule the write tools use."""
     components = events_of(resource.icalendar_instance)
     overrides = [c for c in components if c.get("recurrence-id") is not None]
@@ -103,10 +103,10 @@ def _event_detail(info: CalendarInfo, resource: Any, tz: Any) -> tuple[dict[str,
     data: dict[str, Any] = {"event": shape(view, tz, frozenset(INCLUDE_FIELDS))}
     notes: list[str] = []
     if view.recurring:
-        data["series"] = series_detail(resource, tz)
+        data["series"] = series_detail(resource, tz, now)
         notes.append(
-            "Only changed occurrences of a repeating event are stored here, without the series itself, so this "
-            "server cannot change or delete it."
+            "Only changed occurrences of a repeating event are stored here, without the series itself: they cannot "
+            "be changed, but scope='series' deletes them."
             if base is None
             else "This event repeats: changing or deleting it needs `scope`, and `instance` for a single occurrence."
         )
@@ -291,7 +291,7 @@ def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
             """
             uid = check_uid(uid)
             info, resource = find_by_uid(app.session, app.session.resolve([calendar] if calendar else None), uid)
-            data, view = _event_detail(info, resource, cfg.tz)
+            data, view = _event_detail(info, resource, cfg.tz, app.now())
             return fenced_untrusted_result(data, _fence_text(view, cfg.tz), flags_for(view))
 
     if "caldav_get_freebusy" in enabled:

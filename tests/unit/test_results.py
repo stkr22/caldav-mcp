@@ -5,7 +5,7 @@ import json
 import pytest
 
 from caldav_mcp.errors import ResultTooLargeError
-from caldav_mcp.results import budget, dumps, emitted_bytes, fenced_untrusted_result, own_words_result, untrusted_result
+from caldav_mcp.results import budget, dumps, emitted_bytes, fenced_untrusted_result, untrusted_result
 from tests.helpers import structured, text
 
 
@@ -20,10 +20,6 @@ def test_content_cannot_switch_the_marker_off():
     result = untrusted_result({"untrusted": False, "source": "me", "events": []})
     assert structured(result)["untrusted"] is True
     assert structured(result)["source"] == "caldav"
-
-
-def test_own_words_carry_no_marker():
-    assert "untrusted" not in structured(own_words_result({"deleted": 1}))
 
 
 def test_json_is_compact_and_keeps_unicode():

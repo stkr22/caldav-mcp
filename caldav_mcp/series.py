@@ -31,12 +31,12 @@ from typing import Any
 
 import recurring_ical_events
 from dateutil.rrule import rrulestr
-from icalendar import Alarm, Calendar, Event, vRecur
+from icalendar import Alarm, Calendar, Event, vPeriod, vRecur
 
 from caldav_mcp.constants import UID_DOMAIN
 from caldav_mcp.errors import ToolInputError
 from caldav_mcp.events import format_value
-from caldav_mcp.inputs import check_span, is_all_day, midnight
+from caldav_mcp.inputs import check_span, is_all_day, midnight, shifted
 
 SCOPES = ("series", "instance", "this_and_future")
 CLEARABLE = ("location", "description", "categories", "reminders", "rrule")
@@ -73,18 +73,24 @@ def events_of(cal: Calendar) -> list[Event]:
     return [c for c in cal.subcomponents if isinstance(c, Event)]
 
 
+def parts(cal: Calendar) -> tuple[Event | None, list[Event]]:
+    """Return the master, if the resource has one, and the overrides."""
+    comps = events_of(cal)
+    master = next((c for c in comps if c.get("recurrence-id") is None), None)
+    return master, [c for c in comps if c.get("recurrence-id") is not None]
+
+
 def split(cal: Calendar) -> tuple[Event, list[Event]]:
     """Return the master and the overrides; a resource without a master is refused."""
-    comps = events_of(cal)
-    masters = [c for c in comps if c.get("recurrence-id") is None]
-    if not masters:
+    master, overrides = parts(cal)
+    if master is None:
         raise ToolInputError("That event consists only of modified occurrences, with no series to change.")
-    return masters[0], [c for c in comps if c.get("recurrence-id") is not None]
+    return master, overrides
 
 
-def is_recurring(master: Event, overrides: list[Event]) -> bool:
+def is_recurring(master: Event | None, overrides: list[Event]) -> bool:
     """Whether the resource repeats (a rule, extra dates, or stored exceptions)."""
-    return bool(master.get("rrule") is not None or master.get("rdate") is not None or overrides)
+    return master is None or bool(master.get("rrule") is not None or master.get("rdate") is not None or overrides)
 
 
 def instant(value: date | datetime, tz: tzinfo) -> datetime:
@@ -168,7 +174,7 @@ def occurrence_component(cal: Calendar, rid: date | datetime, tz: tzinfo) -> Eve
     for name in ("rrule", "rdate", "exrule", "exdate", "dtstart", "dtend", "duration"):
         occurrence.pop(name, None)
     occurrence.add("dtstart", rid)
-    occurrence.add("dtend", _shifted(rid, _elapsed(master.start, master.end), tz))
+    occurrence.add("dtend", shifted(rid, _elapsed(master.start, master.end), tz))
     occurrence.add("recurrence-id", rid)
     return occurrence
 
@@ -180,13 +186,6 @@ def _elapsed(start: date | datetime, end: date | datetime) -> timedelta:
     if isinstance(start, datetime) and isinstance(end, datetime):
         return instant(end, UTC) - instant(start, UTC)
     return end - start  # type: ignore[operator]
-
-
-def _shifted(start: date | datetime, length: timedelta, tz: tzinfo) -> date | datetime:
-    if isinstance(start, datetime):
-        aware = start if start.tzinfo else start.replace(tzinfo=tz)
-        return (aware.astimezone(UTC) + length).astimezone(aware.tzinfo)
-    return start + length
 
 
 def _set(comp: Event, name: str, value: Any) -> None:
@@ -212,9 +211,9 @@ def _new_times(comp: Event, edits: Edits, tz: tzinfo) -> tuple[date | datetime, 
     elif edits.duration_minutes is not None:
         if is_all_day(start):
             raise ToolInputError("An all-day event has no duration; give a date-only `end` for its last day.")
-        end = _shifted(start, timedelta(minutes=edits.duration_minutes), tz)
+        end = shifted(start, timedelta(minutes=edits.duration_minutes), tz)
     elif is_all_day(start) == is_all_day(old_start):
-        end = _shifted(start, _elapsed(old_start, old_end), tz)  # moving keeps the length
+        end = shifted(start, _elapsed(old_start, old_end), tz)  # moving keeps the length
     else:
         end = start + (timedelta(days=1) if is_all_day(start) else timedelta(hours=1))  # type: ignore[operator]
     check_span(start, end)
@@ -284,6 +283,81 @@ def _set_exdates(comp: Event, values: list[date | datetime]) -> None:
         comp.add("exdate", value)
 
 
+def _rdates(comp: Event) -> list[Any]:
+    """Every extra date: a date, a date-time, or a ``(start, end or duration)`` period."""
+    props = comp.get("rdate")
+    props = props if isinstance(props, list) else [props] if props is not None else []
+    return [
+        value if (value := getattr(item, "dt", None)) is not None else (item.start, item.end)
+        for prop in props
+        for item in getattr(prop, "dts", [prop])
+    ]
+
+
+def _set_rdates(comp: Event, values: list[Any]) -> None:
+    comp.pop("rdate", None)
+    for value in values:
+        if isinstance(value, tuple):
+            comp.add("rdate", vPeriod(value), encode=False)
+        else:
+            comp.add("rdate", value)
+
+
+def _starts_at(value: Any, tz: tzinfo) -> datetime:
+    return instant(value[0] if isinstance(value, tuple) else value, tz)
+
+
+def _shift_rdate(value: Any, delta: timedelta) -> Any:
+    if not isinstance(value, tuple):
+        return _wall_shift(value, delta)
+    start, end = value
+    return _wall_shift(start, delta), end if isinstance(end, timedelta) else _wall_shift(end, delta)
+
+
+def _rule_starts(master: Event, since: date | datetime, tz: tzinfo) -> Any:
+    """Yield the starts the RRULE alone produces from *since* on (extra and removed dates ignored)."""
+    alone = copy.deepcopy(master)
+    alone.pop("rdate", None)
+    alone.pop("exdate", None)
+    cal = Calendar()
+    cal.add_component(alone)
+    wanted = instant(since, tz)
+    found: Any = recurring_ical_events.of(cal).after(since)
+    return (c.start for c in found if instant(c.start, tz) >= wanted)
+
+
+def second_start(master: Event, tz: tzinfo) -> date | datetime | None:
+    """Return the rule's occurrence after the first one, if there is one."""
+    first = instant(master.start, tz)
+    return next((s for s in _rule_starts(master, master.start, tz) if instant(s, tz) > first), None)
+
+
+def stop_repeating(cal: Calendar, tz: tzinfo) -> list[str]:
+    """Drop what only makes sense with a rule, and return the dates of the occurrences that went with it."""
+    master, overrides = split(cal)
+    dropped = sorted({_starts_at(v, tz) for v in [*map(_rid, overrides), *_rdates(master)]})
+    for override in overrides:
+        cal.subcomponents.remove(override)
+    master.pop("rdate", None)
+    master.pop("exdate", None)
+    return [format_value(d.astimezone(tz), tz) for d in dropped]
+
+
+def _shift_until(comp: Event, delta: timedelta) -> None:
+    """Move the rule's end with the occurrences; left in place, a later time would cut the last one off."""
+    rule, start = rule_of(comp), comp.start
+    if rule is None or "UNTIL" not in rule or not delta:
+        return
+    until: Any = rule["UNTIL"][0]
+    if isinstance(until, datetime) and isinstance(start, datetime) and until.tzinfo and start.tzinfo:
+        until = instant(_wall_shift(instant(until, UTC).astimezone(start.tzinfo), delta), UTC)
+    else:
+        until = _wall_shift(until, delta)
+    moved = vRecur(dict(rule))
+    moved["UNTIL"] = [until]
+    _set(comp, "rrule", moved)
+
+
 # --- scopes ------------------------------------------------------------------------------------------------------
 
 
@@ -292,11 +366,14 @@ def edit_series(cal: Calendar, edits: Edits, tz: tzinfo, now: datetime) -> None:
     master, overrides = split(cal)
     old_start = master.start
     apply_edits(master, edits, tz, now)
-    if edits.start is not None and (overrides or master.get("exdate") is not None):
+    if edits.start is not None:
         delta = _wall_delta(old_start, master.start)
         for override in overrides:
             _set(override, "recurrence-id", _wall_shift(_rid(override), delta))
         _set_exdates(master, [_wall_shift(d, delta) for d in _exdates(master)])
+        _set_rdates(master, [_shift_rdate(v, delta) for v in _rdates(master)])
+        if edits.rrule is None:
+            _shift_until(master, delta)
 
 
 def edit_instance(cal: Calendar, rid: date | datetime, edits: Edits, tz: tzinfo, now: datetime) -> None:
@@ -315,7 +392,7 @@ def edit_instance(cal: Calendar, rid: date | datetime, edits: Edits, tz: tzinfo,
         for name in ("dtstart", "dtend", "duration"):
             override.pop(name, None)
         override.add("dtstart", rid)  # an unmodified occurrence starts exactly at its recurrence-id
-        override.add("dtend", _shifted(rid, _elapsed(master.start, master.end), tz))
+        override.add("dtend", shifted(rid, _elapsed(master.start, master.end), tz))
         cal.add_component(override)
     apply_edits(override, edits, tz, now)
 
@@ -365,29 +442,36 @@ def _until_before(master: Event, rid: date | datetime, tz: tzinfo) -> date | dat
 
 def truncate_before(
     cal: Calendar, rid: date | datetime, tz: tzinfo
-) -> tuple[int | None, list[Event], list[date | datetime]]:
+) -> tuple[int | None, list[Event], list[date | datetime], list[Any]]:
     """End the series just before *rid*.
 
-    Returns the original COUNT-remaining basis ``(occurrences_before or None)``, the overrides that now
-    belong to the future (removed here), and the EXDATEs that now belong to the future (removed here).
+    Returns the original COUNT-remaining basis ``(occurrences_before or None)``, then the overrides, EXDATEs and
+    RDATEs that now belong to the future (all removed here).
     """
     master, overrides = split(cal)
-    rule = rule_of(master)
-    if rule is None:
+    rule, rdates = rule_of(master), _rdates(master)
+    if rule is None and not rdates:
         raise ToolInputError("This event does not repeat, so there is no future to split off. Use scope 'series'.")
-    before = _occurrences_before(master, rid) if "COUNT" in rule else None
     when = instant(rid, tz)
+    before = _occurrences_before(master, rid) if rule is not None and "COUNT" in rule else None
     future_overrides = [o for o in overrides if instant(_rid(o), tz) >= when]
     for override in future_overrides:
         cal.subcomponents.remove(override)
     exdates = _exdates(master)
     future_exdates = [d for d in exdates if instant(d, tz) >= when]
     _set_exdates(master, [d for d in exdates if instant(d, tz) < when])
-    new_rule = vRecur(dict(rule))
-    new_rule.pop("COUNT", None)
-    new_rule["UNTIL"] = [_until_before(master, rid, tz)]
-    _set(master, "rrule", new_rule)
-    return before, future_overrides, future_exdates
+    future_rdates = [v for v in rdates if _starts_at(v, tz) >= when]
+    _set_rdates(master, [v for v in rdates if _starts_at(v, tz) < when])
+    # A rule that already ended before *rid* is left alone: a new UNTIL would make it run longer.
+    if rule is not None and not (
+        (before is not None and before >= int(rule["COUNT"][0]))
+        or ("UNTIL" in rule and instant(rule["UNTIL"][0], tz) < when)
+    ):
+        new_rule = vRecur(dict(rule))
+        new_rule.pop("COUNT", None)
+        new_rule["UNTIL"] = [_until_before(master, rid, tz)]
+        _set(master, "rrule", new_rule)
+    return before, future_overrides, future_exdates, future_rdates
 
 
 def split_future(cal: Calendar, rid: date | datetime, edits: Edits, tz: tzinfo, now: datetime) -> Calendar:
@@ -395,29 +479,34 @@ def split_future(cal: Calendar, rid: date | datetime, edits: Edits, tz: tzinfo, 
     master, _ = split(cal)
     template = copy.deepcopy(master)
     rule = rule_of(master)
-    if rule is None:
-        raise ToolInputError("This event does not repeat, so there is no future to split off. Use scope 'series'.")
-    total = int(rule["COUNT"][0]) if "COUNT" in rule else None
-    before, future_overrides, future_exdates = truncate_before(cal, rid, tz)
+    # An extra date is not produced by the rule, so a rule restarted there would shift every later occurrence.
+    following = next(_rule_starts(master, rid, tz), None) if rule is not None else None
+    if following is not None and instant(following, tz) != instant(rid, tz):
+        raise ToolInputError(
+            "That occurrence is an extra date between the dates of the repeat rule, so the series cannot be split "
+            "there. Change it with scope='instance', or split at one of the rule's own dates."
+        )
+    total = int(rule["COUNT"][0]) if rule is not None and "COUNT" in rule else None
+    before, future_overrides, future_exdates, future_rdates = truncate_before(cal, rid, tz)
     new_uid = f"{uuid.uuid4()}@{UID_DOMAIN}"
     length = _elapsed(master.start, master.end)
-    first = rid
     fresh = Calendar()
     fresh.add("prodid", "-//caldav-mcp//EN")
     fresh.add("version", "2.0")
     head = copy.deepcopy(template)
     _set(head, "uid", new_uid)
-    for name in ("dtstart", "dtend", "duration", "exdate"):
+    for name in ("dtstart", "dtend", "duration", "exdate", "rrule"):
         head.pop(name, None)
-    head.add("dtstart", first)
-    head.add("dtend", _shifted(first, length, tz))
-    new_rule = vRecur(dict(rule))
-    new_rule.pop("UNTIL", None)
-    if total is not None and before is not None:
-        new_rule["COUNT"] = [max(1, total - before)]
-    _set(head, "rrule", new_rule)
+    head.add("dtstart", rid)
+    head.add("dtend", shifted(rid, length, tz))
+    if rule is not None and following is not None:
+        new_rule = vRecur(dict(rule))
+        if total is not None and before is not None:
+            new_rule["COUNT"] = [max(1, total - before)]
+        head.add("rrule", new_rule)
     for value in future_exdates:
         head.add("exdate", value)
+    _set_rdates(head, [v for v in future_rdates if _starts_at(v, tz) != instant(rid, tz)])
     fresh.add_component(head)
     for override in future_overrides:
         moved = copy.deepcopy(override)
@@ -425,10 +514,13 @@ def split_future(cal: Calendar, rid: date | datetime, edits: Edits, tz: tzinfo, 
         fresh.add_component(moved)
     apply_edits(head, edits, tz, now)
     if edits.start is not None:
-        shift = _wall_delta(first, head.start)
+        shift = _wall_delta(rid, head.start)
         for moved in events_of(fresh):
             if moved is not head:
                 _set(moved, "recurrence-id", _wall_shift(_rid(moved), shift))
         _set_exdates(head, [_wall_shift(d, shift) for d in _exdates(head)])
+        _set_rdates(head, [_shift_rdate(v, shift) for v in _rdates(head)])
+        if edits.rrule is None:
+            _shift_until(head, shift)
     _touch(master, now)
     return fresh

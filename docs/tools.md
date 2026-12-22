@@ -36,7 +36,7 @@ value that became an all-day event would be a silent wrong answer.
 | `floating: true` | The event has no zone of its own; it was read as server local time. |
 | `event_tz` | Only when the event's own zone differs from the server's. |
 | `location` | When present. |
-| `status` | Only when not CONFIRMED (`TENTATIVE`; cancelled events are hidden and counted in `notes`). |
+| `status` | Only when not CONFIRMED (`TENTATIVE`; cancelled events are hidden and counted in `notes`). Values outside the iCalendar lists, here and for attendees, are dropped. |
 | `free: true` | Marked as not blocking time (TRANSP:TRANSPARENT). |
 | `recurring`, `recurrence_id` | Occurrences of a repeating event. **`recurrence_id` is what `instance` takes.** |
 | `flags` | Text that looks like an attempt to instruct you (`instruction-override`, `calendar-command`, ...). |
@@ -47,7 +47,8 @@ More, on request, via `include`: `description`, `attendees`, `organizer`, `categ
 **Answers say what they did.** Every list has `range` (resolved start, end, zone and a labelled sentence), `now`,
 `calendars` searched, `total`, `count`, and `notes` for: truncation, hidden cancelled events, unreadable events,
 calendars that failed (`INCOMPLETE`, with `errors`), and why nothing matched. `search.path` states where matching
-happened. Answers are capped at 60,000 bytes by dropping whole events, with a note.
+happened. Answers are capped at 60,000 bytes by dropping as many whole events as needed, with a note; `count` is the number
+actually returned.
 
 ---
 
@@ -107,10 +108,12 @@ times (UTC) of CREATED, LAST-MODIFIED and DTSTAMP, when the event has them: they
 settles which of two similar events came first. `uid` may be given with or without the `@caldav-mcp` suffix (also
 for update, delete, move and the attendee tools). An event that repeats (by a rule, by extra dates or through changed
 occurrences) has `recurring: true`, a note on the `scope` writes need, and
-`series: {rrule, extra_dates: [...], excluded: [...], overrides: [{recurrence_id, start, end, summary}]}` with
-whichever of these it has; an extra date given as a period reads `start/end`. A resource holding only changed
-occurrences is readable, and the note says it cannot be changed or deleted here. The text block is fenced and
-datamarked; a warning precedes it if the text looks hostile.
+`series: {rrule, extra_dates: [...], excluded: [...], overrides: [{recurrence_id, start, end, summary}],
+next_occurrence: {recurrence_id, start, end}}` with whichever of these it has (`next_occurrence` is the one going on
+now or coming next); an extra date given as a period reads `start/end`. A resource holding only changed
+occurrences (an invitation to single dates) is readable; it cannot be changed, and `scope="series"` deletes it. The
+text block is fenced and datamarked; a warning precedes it if the text looks hostile. The description appears there
+only, not again in the JSON text block (`structuredContent` has it).
 
 ## caldav_get_freebusy
 
@@ -143,8 +146,9 @@ returns periods without titles; `caldav-mcp-probe` reports whether the server of
   from the server. `conflicts` are timed events in any calendar that overlap, and `similar` are events in the target calendar with
   the same start, end and repeat rule (any title, with their `created`). Both list what already existed at create
   time, including events another client created at the same moment; neither blocks, the agent decides.
-* A second identical create (same title, start and end) returns `{"created": false, "reason": ..., "event": ...}`
-  and writes nothing, so a retry after a timeout cannot duplicate.
+* A second identical create (same title, start, end and repeat rule) returns
+  `{"created": false, "reason": ..., "event": ...}` and writes nothing, so a retry after a timeout cannot duplicate.
+  `check_conflicts=false` skips `conflicts` and `similar`, never this check.
 
 ## caldav_update_event
 
@@ -162,13 +166,15 @@ returns periods without titles; `caldav-mcp-probe` reports whether the server of
 
   | `scope` | Changes | `instance` |
   |---|---|---|
-  | `series` | every occurrence. Exceptions already made keep pointing at their occurrences if `start` moves. | not needed |
+  | `series` | every occurrence. Exceptions, extra dates and the rule's end keep step if `start` moves. A `start` on the second occurrence's date or later is refused, since earlier occurrences would vanish. | not needed |
   | `instance` | one occurrence (creates or edits its exception). | required |
   | `this_and_future` | that occurrence and all later ones: the old series ends just before it and a **new series** (new uid, returned) starts there; later exceptions travel with it. | required |
 
   `instance` is an occurrence's `recurrence_id` as `caldav_get_events` shows it; a plain date works when exactly one
   occurrence starts that day. A wrong one is refused with the nearest real ones listed. `this_and_future` from the
-  first occurrence is just `series`, and says so.
+  first occurrence is just `series`, and says so (this is also how to begin a series later on purpose). An extra date
+  lying between the rule's own dates cannot be split at; change it with `instance`.
+* `clear: ["rrule"]` stops the repetition: changed and extra occurrences go with the rule, and `notes` lists them.
 * **Conditional write.** The ETag read in this very call is sent as `If-Match`; if the event changed meanwhile the
   server refuses and nothing is written. `etag` (from `caldav_get_event_by_uid`) additionally refuses a write based
   on a stale read. A server that returns no ETags gets an unconditional write and the answer's `notes` say so.
@@ -203,6 +209,6 @@ again (and says if it could not). Refused when the uid already exists in the tar
 ## caldav_add_attendee, caldav_remove_attendee
 
 `uid`, `email`, plus for add `name`, `role`; `scope="series"` for a repeating event (attendees apply to all
-occurrences), `etag`, `calendar`. Addresses are validated; adding someone already present changes nothing; removing
+occurrences, changed ones included), `etag`, `calendar`. Addresses are validated; adding someone already present changes nothing; removing
 someone absent lists who is there. **A server with scheduling may email an invitation when an attendee is added**
 (`caldav-mcp-probe` reports `scheduling_advertised`); leave these tools off unless you want that.

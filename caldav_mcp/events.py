@@ -17,11 +17,12 @@ Conventions the agent can rely on, stated once in the server instructions:
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any
 
-from caldav_mcp.sanitize import assess, sanitize_short_text, sanitize_text
+from caldav_mcp.sanitize import assess, defuse_auto_fetch, sanitize_short_text, sanitize_text, strip_invisible
 
 #: Fields a caller may request beyond the default ones.
 INCLUDE_FIELDS = (
@@ -37,6 +38,9 @@ INCLUDE_FIELDS = (
     "last_modified",
 )
 _SECONDS_PER_MINUTE = 60
+# STATUS and PARTSTAT are enumerations; anything else is somebody's free text and is dropped.
+_STATUSES = frozenset({"TENTATIVE", "CONFIRMED", "CANCELLED"})
+_PARTSTATS = frozenset({"NEEDS-ACTION", "ACCEPTED", "DECLINED", "TENTATIVE", "DELEGATED"})
 
 
 @dataclass
@@ -107,6 +111,11 @@ def _text(comp: Any, name: str) -> str:
     return "" if value is None else str(value)
 
 
+def _known(value: str, allowed: frozenset[str]) -> str:
+    value = value.upper()
+    return value if value in allowed else ""
+
+
 def _attendee(prop: Any) -> Attendee:
     params = getattr(prop, "params", {}) or {}
     address = str(prop)
@@ -114,7 +123,7 @@ def _attendee(prop: Any) -> Attendee:
     return Attendee(
         email=email.strip().lower(),
         name=str(params.get("CN", "")),
-        status=str(params.get("PARTSTAT", "")).upper(),
+        status=_known(str(params.get("PARTSTAT", "")), _PARTSTATS),
         role=str(params.get("ROLE", "")).upper(),
     )
 
@@ -188,7 +197,7 @@ def view_from_component(comp: Any, *, calendar: str, tz: tzinfo, etag: str = "",
         location=_text(comp, "location"),
         description=_text(comp, "description"),
         categories=_categories(comp),
-        status=_text(comp, "status").upper(),
+        status=_known(_text(comp, "status"), _STATUSES),
         transparent=_text(comp, "transp").upper() == "TRANSPARENT",
         organizer=_attendee(organizer) if organizer is not None else None,
         attendees=[_attendee(a) for a in _as_list(comp.get("attendee"))],
@@ -217,6 +226,11 @@ def sort_key(view: EventView, tz: tzinfo) -> tuple[datetime, datetime, str]:
     return (view.start_instant(tz).astimezone(UTC), view.end_instant(tz).astimezone(UTC), view.summary.casefold())
 
 
+def shown_uid(uid: str) -> str:
+    """Return the uid unchanged for any real one (it must still find the event), but never with hidden text."""
+    return defuse_auto_fetch(re.sub(r"\s+", " ", strip_invisible(uid)))
+
+
 def shape(view: EventView, tz: tzinfo, include: frozenset[str] = frozenset()) -> dict[str, Any]:
     """Build the compact dictionary for one event.
 
@@ -226,7 +240,7 @@ def shape(view: EventView, tz: tzinfo, include: frozenset[str] = frozenset()) ->
     behind ``include``.
     """
     out: dict[str, Any] = {
-        "uid": view.uid,
+        "uid": shown_uid(view.uid),
         "summary": sanitize_short_text(view.summary),
         "start": format_value(view.start, tz),
         "end": format_value(view.end, tz),
@@ -260,9 +274,9 @@ def _add_optional(out: dict[str, Any], view: EventView, include: frozenset[str])
     if "description" in include and view.description:
         out["description"] = sanitize_text(view.description)
     if "attendees" in include and view.attendees:
-        out["attendees"] = [_shape_attendee(a) for a in view.attendees]
+        out["attendees"] = [shape_attendee(a) for a in view.attendees]
     if "organizer" in include and view.organizer is not None:
-        out["organizer"] = _shape_attendee(view.organizer)
+        out["organizer"] = shape_attendee(view.organizer)
     if "categories" in include and view.categories:
         out["categories"] = [sanitize_short_text(c) for c in view.categories]
     if "reminders" in include and view.reminders:
@@ -281,7 +295,8 @@ def _add_optional(out: dict[str, Any], view: EventView, include: frozenset[str])
         out["dtstamp"] = view.dtstamp.astimezone(UTC).isoformat(timespec="seconds")
 
 
-def _shape_attendee(attendee: Attendee) -> dict[str, str]:
+def shape_attendee(attendee: Attendee) -> dict[str, str]:
+    """Build the sanitised dictionary for one attendee or organizer."""
     shaped = {"email": sanitize_short_text(attendee.email)}
     if attendee.name:
         shaped["name"] = sanitize_short_text(attendee.name)
@@ -292,8 +307,9 @@ def _shape_attendee(attendee: Attendee) -> dict[str, str]:
 
 def flags_for(view: EventView) -> list[str]:
     """Return the injection shapes found anywhere in the event's third-party text."""
-    names = " ".join(a.name for a in view.attendees)
-    blob = "\n".join([view.summary, view.location, view.description, names])
+    people = [*view.attendees, *([view.organizer] if view.organizer else [])]
+    names = " ".join(a.name for a in people)
+    blob = "\n".join([view.uid, view.summary, view.location, view.description, *view.categories, names])
     signals = assess(blob)
     return [
         *signals.get("suspicious", []),

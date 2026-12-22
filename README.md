@@ -21,7 +21,7 @@ is a *wrong or empty answer*, not a missing feature.
 - **Nothing is silent**: truncated results say so, an empty result says what was searched and why nothing matched,
   a calendar that failed is reported instead of omitted, and failures are real tool errors (`isError`).
 - **Writes are careful**: only the fields you give change, everything else in the stored event survives, writes are
-  conditional on the version just read (ETag / `If-Match`), a retried create is a no-op, and a create reports the
+  conditional on the version just read (ETag / `If-Match`), a retried create is a no-op, repeating or not, and a create reports the
   events it overlaps.
 - **Event text is treated as hostile**: titles, locations, descriptions and names come from other people. They are
   stripped of invisible characters, defused against auto-fetching markup, flagged when they look like instructions,

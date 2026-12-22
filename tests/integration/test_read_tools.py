@@ -222,8 +222,7 @@ class TestGetEventByUidWithoutRrule:
         )
         answer = agent.call("caldav_get_event_by_uid", uid="orph")
         assert answer["event"]["recurring"] is True and answer["series"]["overrides"]
-        # Writes refuse such a resource, so the answer must not tell the agent to pass `scope`.
-        assert any("cannot change or delete" in n for n in answer["notes"])
+        assert any("cannot be changed" in n and "scope='series'" in n for n in answer["notes"])
 
     def test_a_single_event_is_not_a_series(self, agent, cal):
         cal.save_event(ics(timed("one", "Once", "20261204T100000", "20261204T110000")))
@@ -254,7 +253,7 @@ class TestShapeAndSize:
         answer = agent.call("caldav_get_events", start="2026-12-01", end="2026-12-31", calendars=[cal.id], limit=2)
         assert (answer["count"], answer["total"]) == (2, 5)
         assert titles(answer) == ["Event 0", "Event 1"]
-        assert any("Showing 2 of 5" in n and "raise `limit`" in n for n in answer["notes"])
+        assert any("`limit` kept 2 of 5" in n and "raise `limit`" in n for n in answer["notes"])
 
     def test_descending_order(self, agent, cal):
         for i in range(3):

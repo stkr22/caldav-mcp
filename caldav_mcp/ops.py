@@ -28,26 +28,31 @@ from icalendar import Calendar, Event, vCalAddress, vText
 
 from caldav_mcp.constants import ICAL_VERSION, PRODID, UID_DOMAIN
 from caldav_mcp.dates import Range
-from caldav_mcp.engine import Fetched, fetch_events, find_by_uid
+from caldav_mcp.engine import fetch_events, find_by_uid
 from caldav_mcp.errors import ConflictError, ToolInputError
-from caldav_mcp.events import EventView, format_value, shape, view_from_component
+from caldav_mcp.events import EventView, format_value, shape, shape_attendee, view_from_component
 from caldav_mcp.filters import fold
 from caldav_mcp.inputs import When, check_uid, email_field, midnight, parse_value
+from caldav_mcp.sanitize import quoted
 from caldav_mcp.series import (
     SCOPES,
     Edits,
     apply_edits,
     edit_instance,
     edit_series,
+    events_of,
     exclude_instance,
     find_override,
     instant,
     is_recurring,
     occurrence_component,
+    parts,
     resolve_instance,
     rule_text,
+    second_start,
     split,
     split_future,
+    stop_repeating,
     truncate_before,
 )
 from caldav_mcp.session import CalendarInfo
@@ -102,11 +107,20 @@ def check_etag(found: Located, supplied: str | None) -> list[str]:
     return notes
 
 
-def choose_scope(master: Event, overrides: list[Event], scope: str | None, instance: str | None, action: str) -> str:
+def choose_scope(
+    master: Event | None, overrides: list[Event], scope: str | None, instance: str | None, action: str
+) -> str:
     """Decide the scope for a change, refusing to guess for a recurring event."""
     recurring = is_recurring(master, overrides)
     if scope is not None and scope not in SCOPES:
         raise ToolInputError(f"scope must be one of: {', '.join(SCOPES)}.")
+    if master is None:
+        if scope != "series":
+            raise ToolInputError(
+                "Only changed occurrences of a repeating event are stored here, without the series itself. To "
+                f"{action} all of them pass scope='series'."
+            )
+        return scope
     if not recurring:
         if scope in ("instance", "this_and_future"):
             raise ToolInputError(
@@ -201,46 +215,32 @@ def _rule_parts(rule: str) -> frozenset[str]:
     return frozenset(part.strip().upper() for part in rule.split(";") if part.strip())
 
 
-def similar_for(
-    app: App, info: CalendarInfo, when: When, rrule: str | None, exclude_uid: str
-) -> tuple[list[dict[str, Any]], list[str]]:
-    """Return events in the target calendar with the same start, end and repeat rule, whatever their title."""
+def existing_at(app: App, info: CalendarInfo, when: When) -> list[EventView]:
+    """Return the stored events (a series as one) of the target calendar that occupy the new event's time."""
     cfg = app.config
     window = window_for(when, cfg.tz, cfg.tz_name)
     searcher = CalDAVSearcher(event=True, start=window.start, end=window.end, expand=False)
-    try:
-        with app.session.operation():
-            found = searcher.search(info.handle)
-    except Exception:
-        log.warning("similar-event check failed", exc_info=True)
-        return [], ["The check for similar events could not run; the event was created anyway."]
-    wanted = _rule_parts(rrule or "")
-    matches_: list[EventView] = []
+    with app.session.operation():
+        found = searcher.search(info.handle)
+    views = []
     for resource in found:
-        master = split(resource.icalendar_instance)[0]
-        view = view_from_component(master, calendar=info.name, tz=cfg.tz)
-        if view is None or view.uid == exclude_uid or view.cancelled:
-            continue
-        if _same_times(view, when, cfg.tz) and _rule_parts(view.rrule) == wanted:
-            matches_.append(view)
+        master, overrides = parts(resource.icalendar_instance)
+        view = view_from_component(master if master is not None else overrides[0], calendar=info.name, tz=cfg.tz)
+        if view is not None and not view.cancelled:
+            views.append(view)
+    return views
+
+
+def similar_to(app: App, existing: list[EventView], rrule: str | None) -> tuple[list[dict[str, Any]], list[str]]:
+    """Describe the events with the same start, end and repeat rule, whatever their title."""
     stamps = frozenset({"created", "last_modified"})
-    shaped = [shape(v, cfg.tz, stamps) for v in matches_[:_MAX_CONFLICTS]]
+    shaped = [shape(v, app.config.tz, stamps) for v in existing[:_MAX_CONFLICTS]]
     note = (
-        f"{len(matches_)} existing event(s) in this calendar have the same start, end"
-        f"{' and repeat rule' if wanted else ''}; see `similar`. They may be duplicates of this one (for example "
+        f"{len(existing)} existing event(s) in this calendar have the same start, end"
+        f"{' and repeat rule' if rrule else ''}; see `similar`. They may be duplicates of this one (for example "
         "created by another client at the same moment): compare `created` before deciding. Nothing was rejected."
     )
-    return shaped, ([note] if matches_ else [])
-
-
-def find_duplicate(found: Fetched, summary: str, when: When, tz: tzinfo) -> EventView | None:
-    """Return an existing one-off event with the same title and times (the target calendar only was searched)."""
-    for view in found.views:
-        if view.recurring or fold(view.summary) != fold(summary):
-            continue
-        if _same_times(view, when, tz):
-            return view
-    return None
+    return shaped, ([note] if existing else [])
 
 
 def _same_times(view: EventView, when: When, tz: tzinfo) -> bool:
@@ -264,19 +264,19 @@ def create(
     notes: list[str] = []
     conflicts: list[dict[str, Any]] = []
     similar: list[dict[str, Any]] = []
+    rule = _rule_parts(extras.get("rrule") or "")
+    same = [v for v in existing_at(app, info, when) if _same_times(v, when, cfg.tz) and _rule_parts(v.rrule) == rule]
+    duplicate = next((v for v in same if fold(v.summary) == fold(summary)), None)
+    if duplicate is not None:
+        return {
+            "created": False,
+            "reason": "An identical event (same title, start, end and repeat rule) already exists in this calendar; "
+            "nothing was created.",
+            "event": shape(duplicate, cfg.tz),
+        }
     if check_conflicts:
-        window = window_for(when, cfg.tz, cfg.tz_name)
-        probe = fetch_events(app.session, [info], window, None, cfg.tz)
-        duplicate = find_duplicate(probe, summary, when, cfg.tz)
-        if duplicate is not None:
-            return {
-                "created": False,
-                "reason": "An identical event (same title, start and end) already exists in this calendar; "
-                "nothing was created.",
-                "event": shape(duplicate, cfg.tz),
-            }
         conflicts, notes = conflicts_for(app, when, uid)
-        similar, similar_notes = similar_for(app, info, when, extras.get("rrule"), uid)
+        similar, similar_notes = similar_to(app, same, extras.get("rrule"))
         notes += similar_notes
     with app.session.operation():
         info.handle.save_event(cal.to_ical().decode("utf-8"), no_overwrite=True)
@@ -310,6 +310,8 @@ def update(
         master, overrides = split(cal)
         chosen = choose_scope(master, overrides, scope, instance, "change")
         rid = resolve_rid(app, cal, instance) if chosen != "series" and instance else None
+        if chosen == "series" and edits.start is not None:
+            _refuse_later_start(master, edits.start, cfg.tz)
         if chosen == "this_and_future" and rid is not None and _is_first(master, rid, cfg.tz):
             chosen = "series"
             notes.append("That is the first occurrence, so the whole series was changed.")
@@ -322,6 +324,14 @@ def update(
             fresh = split_future(cal, rid, edits, cfg.tz, app.now())
             fresh.add_missing_timezones()
             new_resource = fresh
+        if "rrule" in edits.clear and chosen != "instance":
+            dropped = stop_repeating(new_resource or cal, cfg.tz)
+            if dropped:
+                listed = ", ".join(dropped[:_MAX_CONFLICTS]) + (", ..." if len(dropped) > _MAX_CONFLICTS else "")
+                notes.append(
+                    f"The event no longer repeats, so {len(dropped)} changed or extra occurrence(s) were removed "
+                    f"(originally at {listed})."
+                )
         cal.add_missing_timezones()
     affected_uid = str(master["uid"])
     if new_resource is not None:
@@ -335,6 +345,22 @@ def update(
         **_describe(app, stored, rid if chosen == "instance" else None),
         "notes": notes,
     }
+
+
+def _refuse_later_start(master: Event, start: date | datetime, tz: tzinfo) -> None:
+    """Refuse a series start that would silently drop the occurrences before it (usually a later one's date)."""
+    if master.get("rrule") is None:
+        return
+    second = second_start(master, tz)
+    if second is None or instant(start, tz).astimezone(tz).date() < instant(second, tz).astimezone(tz).date():
+        return
+    first = format_value(master.start, tz)
+    raise ToolInputError(
+        f"The series begins {first}; starting it on {format_value(start, tz)} would remove the occurrences before "
+        "that. To change the time of every occurrence, give `start` on the first date; to change only later ones, "
+        f"use scope='this_and_future' with `instance`. To really begin the series later, use "
+        f"scope='this_and_future' with instance='{first}'."
+    )
 
 
 def _is_first(master: Event, rid: date | datetime, tz: tzinfo) -> bool:
@@ -365,12 +391,12 @@ def _save_split(app: App, found: Located, fresh: Calendar) -> str:
 def _describe(app: App, stored: Located, rid: date | datetime | None) -> dict[str, Any]:
     cfg = app.config
     cal = stored.resource.icalendar_instance
-    master, overrides = split(cal)
-    comp = master
+    master, overrides = parts(cal)
+    comp = master if master is not None else overrides[0]
     if rid is not None:
-        comp = find_override(overrides, rid, cfg.tz) or master
+        comp = find_override(overrides, rid, cfg.tz) or comp
     view = view_from_component(comp, calendar=stored.info.name, tz=cfg.tz, etag=stored.etag)
-    return {"event": shape(view, cfg.tz, frozenset({"etag"})) if view else {"uid": str(master["uid"])}}
+    return {"event": shape(view, cfg.tz, frozenset({"etag"})) if view else {"uid": str(comp["uid"])}}
 
 
 # --- delete ------------------------------------------------------------------------------------------------------
@@ -381,15 +407,16 @@ def delete(app: App, found: Located, *, scope: str | None, instance: str | None,
     cfg = app.config
     notes = check_etag(found, etag)
     cal = found.resource.icalendar_instance
-    master, overrides = split(cal)
+    master, overrides = parts(cal)
     chosen = choose_scope(master, overrides, scope, instance, "delete")
+    base = master if master is not None else overrides[0]
     rid = resolve_rid(app, cal, instance) if chosen != "series" and instance else None
-    if chosen == "this_and_future" and rid is not None and _is_first(master, rid, cfg.tz):
+    if chosen == "this_and_future" and rid is not None and _is_first(base, rid, cfg.tz):
         chosen = "series"
         notes.append("That is the first occurrence, so the whole series was deleted.")
-    described = occurrence_component(cal, rid, cfg.tz) if chosen == "instance" and rid is not None else master
+    described = occurrence_component(cal, rid, cfg.tz) if chosen == "instance" and rid is not None else base
     view = view_from_component(described, calendar=found.info.name, tz=cfg.tz)
-    removed = shape(view, cfg.tz) if view else {"uid": str(master["uid"])}
+    removed = shape(view, cfg.tz) if view else {"uid": str(base["uid"])}
     if chosen == "series":
         _delete_resource(found)
     else:
@@ -418,7 +445,7 @@ def move(app: App, found: Located, target: CalendarInfo) -> dict[str, Any]:
     """Move the event to *target*, keeping its UID; WebDAV MOVE where the server has it, else copy and delete."""
     if found.info.id == target.id:
         raise ToolInputError("The event is already in that calendar.")
-    uid = str(split(found.resource.icalendar_instance)[0]["uid"])
+    uid = str(events_of(found.resource.icalendar_instance)[0]["uid"])
     with app.session.operation() as client:
         try:
             target.handle.get_event_by_uid(uid)
@@ -459,7 +486,7 @@ def _copy_then_delete(found: Located, target: CalendarInfo) -> str:
         _delete_resource(found)
     except Exception:
         try:
-            uid = str(split(found.resource.icalendar_instance)[0]["uid"])
+            uid = str(events_of(found.resource.icalendar_instance)[0]["uid"])
             target.handle.get_event_by_uid(uid).delete()
             undone = "The copy was removed again, so nothing changed."
         except Exception:
@@ -469,6 +496,15 @@ def _copy_then_delete(found: Located, target: CalendarInfo) -> str:
 
 
 # --- attendees ---------------------------------------------------------------------------------------------------
+
+
+def _attendees_of(comp: Event) -> list[Any]:
+    current = comp.get("attendee")
+    return current if isinstance(current, list) else [current] if current is not None else []
+
+
+def _address(person: Any) -> str:
+    return str(person).lower().removeprefix("mailto:")
 
 
 def change_attendee(
@@ -484,31 +520,36 @@ def change_attendee(
             raise ToolInputError(
                 "This event repeats. Attendees apply to the whole series; pass scope='series' to confirm."
             )
-        current = master.get("attendee")
-        current = current if isinstance(current, list) else [current] if current is not None else []
-        keep = [a for a in current if str(a).lower().removeprefix("mailto:") != address]
+        # Every component, so that changed occurrences do not keep a different list.
+        listed = [(comp, _attendees_of(comp)) for comp in (master, *overrides)]
+        lacking = [comp for comp, current in listed if not any(_address(a) == address for a in current)]
         if add:
-            if len(keep) != len(current):
+            if not lacking:
                 notes.append("That address was already an attendee; nothing changed.")
-            else:
+            for comp in lacking:
                 person = vCalAddress(f"mailto:{address}")
                 person.params["ROLE"] = vText(role)
                 person.params["PARTSTAT"] = vText("NEEDS-ACTION")
                 person.params["RSVP"] = vText("TRUE")
                 if name:
                     person.params["CN"] = vText(name)
-                master.add("attendee", person, encode=False)
+                comp.add("attendee", person, encode=False)
         else:
-            if len(keep) == len(current):
-                listed = ", ".join(str(a).removeprefix("mailto:") for a in current) or "none"
-                raise ToolInputError(f"{address} is not an attendee of this event. Current attendees: {listed}.")
-            master.pop("attendee", None)
-            for person in keep:
-                master.add("attendee", person, encode=False)
+            if len(lacking) == len(listed):
+                everyone = sorted({_address(a) for _, current in listed for a in current})
+                raise ToolInputError(
+                    f"{address} is not an attendee of this event. Current attendees: "
+                    f"{quoted(', '.join(everyone), 400) or 'none'}."
+                )
+            for comp, current in listed:
+                comp.pop("attendee", None)
+                for person in current:
+                    if _address(person) != address:
+                        comp.add("attendee", person, encode=False)
         cal.add_missing_timezones()
     found.resource.save(increase_seqno=False)
     stored = locate(app, str(master["uid"]), found.info.id)
     shaped = _describe(app, stored, None)
     view = view_from_component(split(stored.resource.icalendar_instance)[0], calendar=stored.info.name, tz=cfg.tz)
-    attendees = [{"email": a.email, "name": a.name, "status": a.status} for a in (view.attendees if view else [])]
+    attendees = [shape_attendee(a) for a in (view.attendees if view else [])]
     return {"added" if add else "removed": address, "attendees": attendees, "event": shaped["event"], "notes": notes}

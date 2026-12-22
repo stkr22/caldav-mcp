@@ -19,9 +19,10 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import timedelta, tzinfo
+from datetime import datetime, timedelta, tzinfo
 from typing import Any
 
+import recurring_ical_events
 from caldav.lib import error as dav
 from caldav.search import CalDAVSearcher
 
@@ -91,7 +92,7 @@ def fetch_events(session: Session, calendars: list[CalendarInfo], rng: Range, no
                 out.errors.append({"calendar": info.label(), "error": str(to_tool_error(exc, "search"))})
                 continue
             for event in found:
-                _collect(out, event, info, node, tz)
+                _collect(out, event, info, rng, node, tz)
                 if event.icalendar_component.get("recurrence-id") is not None:
                     repeating.add(str(event.url or ""))
     # Without an RRULE the base event comes back unexpanded, looking like a one-off next to its changed occurrences.
@@ -102,10 +103,19 @@ def fetch_events(session: Session, calendars: list[CalendarInfo], rng: Range, no
     return out
 
 
-def _collect(out: Fetched, event: Any, info: CalendarInfo, node: Node | None, tz: tzinfo) -> None:
+def _overlaps(view: EventView, rng: Range, tz: tzinfo) -> bool:
+    start = view.start_instant(tz)
+    end = view.end_instant(tz) + timedelta(days=1 if view.all_day else 0)
+    return start < rng.end and (end > rng.start or start >= rng.start)
+
+
+def _collect(out: Fetched, event: Any, info: CalendarInfo, rng: Range, node: Node | None, tz: tzinfo) -> None:
     view = view_from_component(event.icalendar_component, calendar=info.name, tz=tz, url=str(event.url or ""))
     if view is None:
         out.unreadable += 1
+        return
+    # A series without an RRULE comes back whole, including occurrences from outside the range asked for.
+    if not _overlaps(view, rng, tz):
         return
     out.considered += 1
     if view.cancelled:
@@ -160,7 +170,23 @@ def _listed_dates(comp: Any, name: str, tz: tzinfo) -> list[str]:
     return listed
 
 
-def series_detail(resource: Any, tz: tzinfo) -> dict[str, Any]:
+def _next_occurrence(resource: Any, now: datetime, tz: tzinfo) -> dict[str, str] | None:
+    """Return the occurrence going on now or coming next, skipping cancelled ones."""
+    upcoming: Any
+    for upcoming in recurring_ical_events.of(resource.icalendar_instance).after(now):
+        comp: Any = upcoming
+        if str(comp.get("status", "")).upper() == "CANCELLED":
+            continue
+        recurrence_id = getattr(comp.get("recurrence-id"), "dt", comp.start)
+        return {
+            "recurrence_id": format_value(recurrence_id, tz),
+            "start": format_value(comp.start, tz),
+            "end": format_value(comp.end, tz),
+        }
+    return None
+
+
+def series_detail(resource: Any, tz: tzinfo, now: datetime) -> dict[str, Any]:
     """Describe a repeating event: its rule, extra and removed dates, and instances moved or edited."""
     components = [c for c in resource.icalendar_instance.subcomponents if getattr(c, "name", "") == "VEVENT"]
     master = next((c for c in components if c.get("recurrence-id") is None), None)
@@ -186,9 +212,7 @@ def series_detail(resource: Any, tz: tzinfo) -> dict[str, Any]:
         moved.append(item)
     if moved:
         detail["overrides"] = moved
+    upcoming = _next_occurrence(resource, now, tz)
+    if upcoming:
+        detail["next_occurrence"] = upcoming
     return detail
-
-
-def horizon(days: int) -> timedelta:
-    """Return a *days*-long default span."""
-    return timedelta(days=days)

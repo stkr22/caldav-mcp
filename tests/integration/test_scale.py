@@ -70,7 +70,7 @@ def test_a_week_agenda_is_one_bounded_query(agent, big, dav, monkeypatch):
 def test_a_year_is_truncated_with_a_note_and_stays_inside_the_size_ceiling(agent, big):
     answer = agent.call("caldav_get_events", start="2026-01-01", end="2026-12-31", calendars=[big.id], limit=50)
     assert answer["count"] == 50 and answer["total"] > 1500
-    assert any("Showing 50 of" in n for n in answer["notes"])
+    assert any("`limit` kept 50 of" in n for n in answer["notes"])
     assert len(str(answer)) < 60_000
 
 

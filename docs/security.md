@@ -33,7 +33,8 @@ shared the event, and an invitation from a stranger arrives with no human readin
 2. normalises (NFKC) before defusing markdown, so full-width brackets cannot smuggle an image; `![` never survives,
    which removes the auto-fetch exfiltration channel;
 3. makes titles and locations single lines and caps every field (400 / 2,000 characters);
-4. reports injection-shaped text in `flags` rather than hiding or deleting it (a signal, not a blocklist) - patterns
+4. drops STATUS and PARTSTAT values outside their fixed lists and strips hidden characters from uids;
+   reports injection-shaped text (uid, categories and organizer included) in `flags` rather than hiding or deleting it (a signal, not a blocklist) - patterns
    such as instruction-override, role-injection, credential-request, `calendar-command`, `meeting-coercion` - each
    tested to be linear-time on hostile input;
 5. marks every answer `untrusted: true, source: "caldav"` and, for a single event, fences the text with a random

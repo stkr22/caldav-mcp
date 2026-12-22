@@ -91,7 +91,7 @@ def fetch_notes(fetched: Fetched, *, total: int, returned: int, filtered: bool) 
     notes: list[str] = []
     if returned < total:
         notes.append(
-            f"Showing {returned} of {total} matching events. "
+            f"`limit` kept {returned} of {total} matching events. "
             f"Narrow the range or raise `limit` (at most {MAX_MAX_EVENTS})."
         )
     if fetched.errors:

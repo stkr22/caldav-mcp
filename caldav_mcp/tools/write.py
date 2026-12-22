@@ -155,7 +155,7 @@ def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
             """Create an event, and report what it overlaps.
 
             A date-only `start` makes an all-day event. The answer is the event as stored (with its uid and
-            ETag). Creating the same title and time twice creates nothing the second time
+            ETag). Creating the same title, time and repeat rule twice creates nothing the second time
             (`created: false`), so a retry is safe. Two lists report what already existed at that moment,
             including events another client created at the same time; nothing is rejected, you decide:
             `conflicts` are timed events that overlap, and `similar` are events with the same start, end and
