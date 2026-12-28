@@ -35,6 +35,13 @@ def populated(make_calendar):
     return cal
 
 
+def set_connection(monkeypatch, password):
+    monkeypatch.setenv("CALDAV_URL", f"{BASE}/{USER}/")
+    monkeypatch.setenv("CALDAV_USERNAME", USER)
+    monkeypatch.setenv("CALDAV_PASSWORD", password)
+    monkeypatch.setenv("CALDAV_ALLOW_PLAINTEXT", "true")  # as in conftest's config: the dev container needs it
+
+
 def test_facts_cover_what_each_code_path_depends_on(config, populated):
     facts = run(config).facts
     assert facts["calendar_access"] is True and facts["time_range_query_status"] == 207
@@ -56,8 +63,7 @@ def test_facts_cover_what_each_code_path_depends_on(config, populated):
 @pytest.mark.parametrize("flag", [[], ["--json"]])
 def test_nothing_from_the_calendar_or_the_connection_is_printed(config, populated, capsys, monkeypatch, flag):
     # main() scrubs the credentials from the environment as the server does, so set them per call.
-    for name, value in (("CALDAV_URL", f"{BASE}/{USER}/"), ("CALDAV_USERNAME", USER), ("CALDAV_PASSWORD", PASSWORD)):
-        monkeypatch.setenv(name, value)
+    set_connection(monkeypatch, PASSWORD)
     assert main(flag) == 0
     out = capsys.readouterr().out
     for secret in (*SECRETS, PASSWORD, f"{BASE}/{USER}", populated.id, "127.0.0.1"):
@@ -78,9 +84,7 @@ def test_the_probe_writes_nothing(config, populated):
 
 
 def test_a_bad_login_is_reported_as_a_class_and_status_not_a_message(config, monkeypatch, capsys):
-    monkeypatch.setenv("CALDAV_URL", f"{BASE}/{USER}/")
-    monkeypatch.setenv("CALDAV_USERNAME", USER)
-    monkeypatch.setenv("CALDAV_PASSWORD", "definitely-wrong")
+    set_connection(monkeypatch, "definitely-wrong")
     assert main([]) == 1
     out = capsys.readouterr().out
     assert "PROBLEM" in out and "definitely-wrong" not in out
