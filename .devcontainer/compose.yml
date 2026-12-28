@@ -19,7 +19,9 @@ services:
   radicale:
     image: ${RADICALE_IMAGE:-docker.io/tomsquest/docker-radicale:3.8.0.0}
     volumes:
-      - ../tests/integration/radicale/config:/etc/radicale/config:ro
+      # The image starts Radicale with `--config /config/config`; mounted anywhere else, the file is ignored and
+      # the image's own config accepts every password.
+      - ../tests/integration/radicale/config:/config/config:ro
       - ../tests/integration/radicale/users:/etc/radicale/users:ro
     tmpfs:
       - /data
