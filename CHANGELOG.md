@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.0](https://github.com/stkr22/caldav-mcp/compare/v0.5.0...v0.6.0) (2026-12-28)
+
+
+### Features
+
+* run on the official MCP SDK instead of FastMCP ([83ac0a7](https://github.com/stkr22/caldav-mcp/commit/83ac0a7109fda4e209ca36449ee9cbf920971734))
+* run on the official MCP SDK instead of FastMCP ([5bc4e78](https://github.com/stkr22/caldav-mcp/commit/5bc4e78509a16b0fe55a97fd3b4e960ed3c14cab))
+
 ## 0.5.0 - 2026-12-22
 
 ### Added
