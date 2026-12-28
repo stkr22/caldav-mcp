@@ -1,30 +1,33 @@
-"""What every tool shares: the app context, the guard that turns failures into ToolErrors, and notes."""
+"""What every tool shares: the app context, tool registration, the guard around every tool, and notes."""
 
 from __future__ import annotations
 
 import functools
+import inspect
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import ParamSpec
 
-from fastmcp.tools import ToolResult
+from mcp.server.mcpserver.tools import Tool
+from mcp.types import CallToolResult, ToolAnnotations
 
 from caldav_mcp.audit import log_operation
 from caldav_mcp.config import MAX_MAX_EVENTS, Config
 from caldav_mcp.engine import Fetched
-from caldav_mcp.errors import ToolInputError, to_tool_error
+from caldav_mcp.errors import ToolInputError, error_message
 from caldav_mcp.events import LIST_INCLUDE_FIELDS
+from caldav_mcp.results import error_result
 from caldav_mcp.sanitize import quoted
 from caldav_mcp.session import Session
 
 P = ParamSpec("P")
 
-READ_ONLY = {"read_only_hint": True, "destructive_hint": False, "idempotent_hint": True, "open_world_hint": True}
-CREATE = {"read_only_hint": False, "destructive_hint": False, "idempotent_hint": False, "open_world_hint": True}
-UPDATE = {"read_only_hint": False, "destructive_hint": False, "idempotent_hint": True, "open_world_hint": True}
-DESTRUCTIVE = {"read_only_hint": False, "destructive_hint": True, "idempotent_hint": False, "open_world_hint": True}
+READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=True)
+CREATE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True)
+UPDATE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True)
+DESTRUCTIVE = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True)
 
 
 @dataclass
@@ -40,19 +43,52 @@ class App:
         return self.clock().astimezone(self.config.tz)
 
 
-def guarded(name: str) -> Callable[[Callable[P, ToolResult]], Callable[P, ToolResult]]:
-    """Turn any failure in a tool into a ToolError and write one audit line."""
+class Registry:
+    """Collects the tools for the MCP server and makes each refuse arguments it does not have.
 
-    def decorator(fn: Callable[P, ToolResult]) -> Callable[P, ToolResult]:
+    The SDK ignores unknown arguments. An agent that misspells ``scope`` or ``calendar`` would then get an
+    answer to a question it did not ask, without a word about it.
+    """
+
+    def __init__(self) -> None:
+        """Start empty."""
+        self.tools: list[Tool] = []
+
+    def tool(
+        self, *, name: str, annotations: ToolAnnotations
+    ) -> Callable[[Callable[P, CallToolResult]], Callable[P, CallToolResult]]:
+        """Register the decorated function as the tool *name*."""
+
+        def decorator(fn: Callable[P, CallToolResult]) -> Callable[P, CallToolResult]:
+            tool = Tool.from_function(
+                fn, name=name, description=inspect.getdoc(fn), annotations=annotations, structured_output=False
+            )
+            loose = tool.fn_metadata.arg_model
+            tool.fn_metadata.arg_model = type(loose.__name__, (loose,), {}, extra="forbid")
+            tool.parameters = {**tool.parameters, "additionalProperties": False}
+            self.tools.append(tool)
+            return fn
+
+        return decorator
+
+
+def guarded(name: str) -> Callable[[Callable[P, CallToolResult]], Callable[P, CallToolResult]]:
+    """Turn any failure in a tool into an error result and write one audit line.
+
+    Returned, not raised as the SDK's ``ToolError``: the SDK would log the message, which can quote calendar
+    names and uids, and put its own prefix in front of it.
+    """
+
+    def decorator(fn: Callable[P, CallToolResult]) -> Callable[P, CallToolResult]:
         @functools.wraps(fn)
-        def wrapper(*args: P.args, **kwargs: P.kwargs) -> ToolResult:
+        def wrapper(*args: P.args, **kwargs: P.kwargs) -> CallToolResult:
             started = time.monotonic()
             try:
                 result = fn(*args, **kwargs)
             except Exception as exc:
-                error = to_tool_error(exc, name)
+                message = error_message(exc, name)
                 log_operation(name, "error", (time.monotonic() - started) * 1000, error=type(exc).__name__)
-                raise error from exc
+                return error_result(message)
             log_operation(name, "ok", (time.monotonic() - started) * 1000)
             return result
 

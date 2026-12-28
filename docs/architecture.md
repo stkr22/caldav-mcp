@@ -2,7 +2,7 @@
 
 ```
 caldav_mcp/
-  app.py          assemble the FastMCP server, middleware, /health; main()
+  app.py          assemble the MCP server, the HTTP app with the key check, /health; main()
   config.py       environment -> immutable Config (strict/tolerant parsing, scrubs secrets)
   catalogue.py    the 11 tool names, declared; READ / WRITE / ESSENTIAL sets
   toolfilter.py   CALDAV_ALLOW_TOOLS / CALDAV_DENY_TOOLS / read-only -> enabled set
@@ -15,7 +15,7 @@ caldav_mcp/
   inputs.py       validation of everything written
   series.py       recurrence scopes as pure functions over icalendar objects
   ops.py          create / update / delete / move / attendees against the server
-  results.py      compact JSON, markers, byte budget; errors.py ToolError mapping
+  results.py      compact JSON, markers, byte budget; errors.py failure -> message
   sanitize.py     untrusted-text handling
   probe.py        read-only capability report (caldav-mcp-probe)
   tools/          read.py, write.py, attendees.py: schemas and descriptions only

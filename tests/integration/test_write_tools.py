@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-from fastmcp.exceptions import ToolError
 
 from tests.integration.conftest import count_events, ics, raw, stored, timed, titles
 
@@ -316,6 +315,7 @@ class TestUpdate:
     def test_a_change_between_the_read_and_the_write_is_refused_by_the_server(self, server, config, rich):
         """The If-Match from the read in this very call protects against a concurrent edit."""
         from caldav_mcp import ops  # noqa: PLC0415
+        from caldav_mcp.errors import error_message  # noqa: PLC0415
         from caldav_mcp.series import Edits  # noqa: PLC0415
         from caldav_mcp.session import Session  # noqa: PLC0415
         from caldav_mcp.tools.common import App  # noqa: PLC0415
@@ -327,13 +327,9 @@ class TestUpdate:
         with other.edit_icalendar_instance() as editing:
             editing.walk("VEVENT")[0]["summary"] = "Somebody else"
         other.save(increase_seqno=False)
-        with pytest.raises(ToolError, match="changed on the server"):
-            from caldav_mcp.errors import to_tool_error  # noqa: PLC0415
-
-            try:
-                ops.update(app, found, scope=None, instance=None, etag=None, edits=Edits(summary="Mine"))
-            except Exception as exc:
-                raise to_tool_error(exc, "t") from exc
+        with pytest.raises(Exception) as refused:
+            ops.update(app, found, scope=None, instance=None, etag=None, edits=Edits(summary="Mine"))
+        assert "changed on the server" in error_message(refused.value, "t")
         assert "SUMMARY:Somebody else" in raw(rich, "rich")
 
     def test_a_server_without_etags_gets_an_unconditional_write_and_the_answer_says_so(self, config, rich):

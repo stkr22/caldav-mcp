@@ -5,8 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
-from fastmcp import FastMCP
-from fastmcp.tools import ToolResult
+from mcp.types import CallToolResult
 from pydantic import Field
 
 from caldav_mcp.dates import KEYWORDS, resolve_range
@@ -28,7 +27,16 @@ from caldav_mcp.results import fenced_untrusted_result, untrusted_result
 from caldav_mcp.sanitize import sanitize_short_text, sanitize_text
 from caldav_mcp.series import is_recurring, parts
 from caldav_mcp.session import CalendarInfo
-from caldav_mcp.tools.common import READ_ONLY, App, fetch_notes, guarded, parse_include, parse_limit, unreadable_note
+from caldav_mcp.tools.common import (
+    READ_ONLY,
+    App,
+    Registry,
+    fetch_notes,
+    guarded,
+    parse_include,
+    parse_limit,
+    unreadable_note,
+)
 
 SEARCH_DEFAULT_DAYS = 365
 SEARCH_MAX_DAYS = 3660
@@ -126,15 +134,15 @@ def _event_detail(info: CalendarInfo, resource: Any, tz: Any, now: datetime) -> 
     return data, view
 
 
-def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
+def register(registry: Registry, app: App, enabled: frozenset[str]) -> None:
     """Register the read tools that are enabled."""
     cfg = app.config
 
     if "caldav_list_calendars" in enabled:
 
-        @mcp.tool(name="caldav_list_calendars", annotations=READ_ONLY)
+        @registry.tool(name="caldav_list_calendars", annotations=READ_ONLY)
         @guarded("caldav_list_calendars")
-        def caldav_list_calendars() -> ToolResult:
+        def caldav_list_calendars() -> CallToolResult:
             """List the calendars, and say what time it is now.
 
             Call this first when unsure which calendar is meant. The answer also gives the current local
@@ -158,7 +166,7 @@ def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
 
     if "caldav_get_events" in enabled:
 
-        @mcp.tool(name="caldav_get_events", annotations=READ_ONLY)
+        @registry.tool(name="caldav_get_events", annotations=READ_ONLY)
         @guarded("caldav_get_events")
         def caldav_get_events(
             start: Start = "today",
@@ -167,7 +175,7 @@ def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
             limit: Limit = None,
             include: Include = None,
             order: Annotated[str, Field(description="'asc' (earliest first, default) or 'desc'.")] = "asc",
-        ) -> ToolResult:
+        ) -> CallToolResult:
             """List the events in a period, across every calendar unless told otherwise.
 
             Use for "what's on tomorrow", "anything this weekend", "what did I have last month". Recurring
@@ -199,7 +207,7 @@ def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
 
     if "caldav_search_events" in enabled:
 
-        @mcp.tool(name="caldav_search_events", annotations=READ_ONLY)
+        @registry.tool(name="caldav_search_events", annotations=READ_ONLY)
         @guarded("caldav_search_events")
         def caldav_search_events(
             query: Annotated[
@@ -235,7 +243,7 @@ def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
             limit: Limit = None,
             include: Include = None,
             order: Annotated[str, Field(description="'asc' earliest first (default), or 'desc' latest first.")] = "asc",
-        ) -> ToolResult:
+        ) -> CallToolResult:
             """Find events by text, attendee, location or category.
 
             Use for "when is my next dentist appointment" (query='dentist', limit=1) or "when did I last
@@ -277,14 +285,14 @@ def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
 
     if "caldav_get_event_by_uid" in enabled:
 
-        @mcp.tool(name="caldav_get_event_by_uid", annotations=READ_ONLY)
+        @registry.tool(name="caldav_get_event_by_uid", annotations=READ_ONLY)
         @guarded("caldav_get_event_by_uid")
         def caldav_get_event_by_uid(
             uid: Annotated[str, Field(description="The event's uid, from another tool's answer.")],
             calendar: Annotated[
                 str | None, Field(description="Calendar name or id, if known. Omit to look in all.")
             ] = None,
-        ) -> ToolResult:
+        ) -> CallToolResult:
             """Get one event in full, with its ETag, and for a repeating event its `series`.
 
             An event with `recurring: true` repeats by a rule, by extra dates or through changed occurrences;
@@ -305,7 +313,7 @@ def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
 
     if "caldav_get_freebusy" in enabled:
 
-        @mcp.tool(name="caldav_get_freebusy", annotations=READ_ONLY)
+        @registry.tool(name="caldav_get_freebusy", annotations=READ_ONLY)
         @guarded("caldav_get_freebusy")
         def caldav_get_freebusy(
             start: Start = "today",
@@ -314,7 +322,7 @@ def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
             min_free_minutes: Annotated[
                 int, Field(description="Smallest free gap worth listing, in minutes.", ge=1, le=1440)
             ] = DEFAULT_MIN_FREE_MINUTES,
-        ) -> ToolResult:
+        ) -> CallToolResult:
             """Say whether time is free, and when. Answers "am I free Thursday afternoon" and "find a slot".
 
             Give a window (start and end as date-times) for a yes/no: `available` is true when nothing

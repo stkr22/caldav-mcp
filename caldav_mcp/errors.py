@@ -1,7 +1,6 @@
 """Typed tool failures and their translation into messages an agent can act on.
 
-Every failure leaves a tool as :class:`fastmcp.exceptions.ToolError`, which the
-protocol reports with ``isError=true``. The message is written in this server's
+Every failure leaves a tool as a result with ``isError=true``. The message is written in this server's
 own voice, so any value it repeats (a UID, a calendar name, a server's own error
 text) goes through :func:`caldav_mcp.sanitize.quoted` first.
 """
@@ -12,7 +11,6 @@ import logging
 
 import niquests.exceptions as net
 from caldav.lib import error as dav
-from fastmcp.exceptions import ToolError
 
 from caldav_mcp.sanitize import defuse_auto_fetch, quoted
 
@@ -88,16 +86,14 @@ def _network_message(exc: BaseException) -> str | None:
     return None
 
 
-def to_tool_error(exc: BaseException, tool: str) -> ToolError:
-    """Translate any exception into a ToolError the agent can act on."""
-    if isinstance(exc, ToolError):
-        return exc
+def error_message(exc: BaseException, tool: str) -> str:
+    """Translate any exception into a message the agent can act on."""
     if isinstance(exc, _OWN_ERRORS):
-        return ToolError(str(exc))
+        return str(exc)
     if isinstance(exc, dav.DAVError):
-        return ToolError(_dav_message(exc))
+        return _dav_message(exc)
     network = _network_message(exc)
     if network is not None:
-        return ToolError(network)
+        return network
     log.error("Unhandled error in %s", tool, exc_info=exc)
-    return ToolError("Internal error; details are in the server log.")
+    return "Internal error; details are in the server log."

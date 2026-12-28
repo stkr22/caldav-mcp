@@ -20,8 +20,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from caldav.davclient import DAVClient
-from fastmcp import Client
-from fastmcp.exceptions import ToolError
+from mcp import Client
 
 from caldav_mcp.app import create_server
 from caldav_mcp.config import Config, load_config
@@ -92,6 +91,10 @@ def server(config: Config, dav: DAVClient, cal: Any):
     return create_server(config, clock=lambda: NOW)
 
 
+class ToolFailedError(Exception):
+    """A tool answered with ``isError=true``."""
+
+
 class Agent:
     """Calls tools the way an MCP client does, and parses the JSON answer."""
 
@@ -101,14 +104,14 @@ class Agent:
     def raw(self, tool: str, **args: Any) -> Any:
         async def run() -> Any:
             async with Client(self.mcp) as client:
-                return await client.call_tool(tool, args, raise_on_error=False)
+                return await client.call_tool(tool, args)
 
         return asyncio.run(run())
 
     def call(self, tool: str, **args: Any) -> dict[str, Any]:
         result = self.raw(tool, **args)
         if result.is_error:
-            raise ToolError(result.content[0].text)
+            raise ToolFailedError(result.content[0].text)
         return json.loads(result.content[-1].text)
 
     def fails(self, tool: str, **args: Any) -> str:
