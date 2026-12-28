@@ -15,8 +15,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from fastmcp.tools import ToolResult
-from mcp.types import TextContent
+from mcp.types import CallToolResult, TextContent
 
 from caldav_mcp.errors import ResultTooLargeError
 from caldav_mcp.sanitize import wrap_untrusted
@@ -89,16 +88,21 @@ def budget(data: dict[str, Any], follow_up: str, max_bytes: int = MAX_RESULT_BYT
     return result
 
 
+def error_result(message: str) -> CallToolResult:
+    """Build the answer of a call that failed; the protocol marks it with ``isError=true``."""
+    return CallToolResult(content=[TextContent(type="text", text=message)], is_error=True)
+
+
 def untrusted_result(
     data: dict[str, Any], follow_up: str = "Ask for fewer events with `limit`, or narrow the range."
-) -> ToolResult:
+) -> CallToolResult:
     """Build an answer carrying text somebody else wrote."""
     rest = {k: v for k, v in data.items() if k not in ("untrusted", "source")}
     value = budget({"untrusted": True, "source": SOURCE, **rest}, follow_up)
-    return ToolResult(content=dumps(value), structured_content=value)
+    return CallToolResult(content=[TextContent(type="text", text=dumps(value))], structured_content=value)
 
 
-def fenced_untrusted_result(data: dict[str, Any], fenced: str, warnings: list[str]) -> ToolResult:
+def fenced_untrusted_result(data: dict[str, Any], fenced: str, warnings: list[str]) -> CallToolResult:
     """Build an answer for one event with its free text fenced in the text channel."""
     rest = {k: v for k, v in data.items() if k not in ("untrusted", "source")}
     value = budget({"untrusted": True, "source": SOURCE, **rest}, "Ask for this event alone.")
@@ -112,7 +116,7 @@ def fenced_untrusted_result(data: dict[str, Any], fenced: str, warnings: list[st
     brief = value
     if "description" in value.get("event", {}):
         brief = {**value, "event": {**value["event"], "description": "(in the fenced block above)"}}
-    return ToolResult(
+    return CallToolResult(
         content=[
             TextContent(type="text", text=warning + wrap_untrusted(fenced)),
             TextContent(type="text", text=dumps(brief)),

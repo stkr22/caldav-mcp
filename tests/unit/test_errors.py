@@ -1,35 +1,27 @@
-"""Failures become actionable ToolErrors; unknown faults never leak details."""
+"""Failures become actionable messages; unknown faults never leak details."""
 
 import logging
 
 import niquests.exceptions as net
 import pytest
 from caldav.lib import error as dav
-from fastmcp.exceptions import ToolError
 
 from caldav_mcp.errors import (
     CalendarNotFoundError,
     ConflictError,
     EventNotFoundError,
     ToolInputError,
-    to_tool_error,
+    error_message,
 )
 
 
 def msg(exc):
-    err = to_tool_error(exc, "t")
-    assert isinstance(err, ToolError)
-    return str(err)
+    return error_message(exc, "t")
 
 
 def test_our_own_errors_pass_their_message_through():
     for cls in (ToolInputError, EventNotFoundError, CalendarNotFoundError, ConflictError):
         assert msg(cls("say how to fix it")) == "say how to fix it"
-
-
-def test_existing_tool_error_is_returned_unchanged():
-    original = ToolError("x")
-    assert to_tool_error(original, "t") is original
 
 
 def test_etag_mismatch_tells_the_agent_to_reread():

@@ -1,7 +1,7 @@
 # AGENTS.md - caldav-mcp
 
 > **TL;DR**: An MCP server that gives an LLM agent compact, safe read/write access to one CalDAV account, over
-> Streamable HTTP. 11 tools. Python 3.15, uv, FastMCP 4, python-caldav 3.7, icalendar 7.
+> Streamable HTTP. 11 tools. Python 3.15, uv, the official MCP SDK (`mcp` 2), python-caldav 3.7, icalendar 7.
 
 ## Goal
 

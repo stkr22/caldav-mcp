@@ -169,13 +169,13 @@ class TestToolSurface:
         import asyncio  # noqa: PLC0415
         from dataclasses import replace  # noqa: PLC0415
 
-        from fastmcp import Client  # noqa: PLC0415
+        from mcp import Client  # noqa: PLC0415
 
         from caldav_mcp.app import create_server  # noqa: PLC0415
 
         async def run():
             async with Client(create_server(replace(config, **changes))) as client:
-                return {t.name for t in await client.list_tools()}
+                return {t.name for t in (await client.list_tools()).tools}
 
         return asyncio.run(run())
 

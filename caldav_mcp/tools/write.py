@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastmcp import FastMCP
-from fastmcp.tools import ToolResult
+from mcp.types import CallToolResult
 from pydantic import Field
 
 from caldav_mcp import ops
@@ -25,7 +24,7 @@ from caldav_mcp.inputs import (
 )
 from caldav_mcp.results import untrusted_result
 from caldav_mcp.series import CLEARABLE, Edits
-from caldav_mcp.tools.common import CREATE, DESTRUCTIVE, UPDATE, App, guarded
+from caldav_mcp.tools.common import CREATE, DESTRUCTIVE, UPDATE, App, Registry, guarded
 
 Uid = Annotated[str, Field(description="The event's uid, exactly as another tool returned it.")]
 CalendarOpt = Annotated[str | None, Field(description="Calendar name or id. Omit when the uid is enough.")]
@@ -108,13 +107,13 @@ def _edits(
     return edits
 
 
-def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
+def register(registry: Registry, app: App, enabled: frozenset[str]) -> None:
     """Register the write tools that are enabled."""
     cfg = app.config
 
     if "caldav_create_event" in enabled:
 
-        @mcp.tool(name="caldav_create_event", annotations=CREATE)
+        @registry.tool(name="caldav_create_event", annotations=CREATE)
         @guarded("caldav_create_event")
         def caldav_create_event(
             summary: Summary,
@@ -153,7 +152,7 @@ def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
             check_conflicts: Annotated[
                 bool, Field(description="Report timed events this overlaps (never blocks).")
             ] = True,
-        ) -> ToolResult:
+        ) -> CallToolResult:
             """Create an event, and report what it overlaps.
 
             A date-only `start` makes an all-day event. The answer is the event as stored (with its uid and
@@ -179,7 +178,7 @@ def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
 
     if "caldav_update_event" in enabled:
 
-        @mcp.tool(name="caldav_update_event", annotations=UPDATE)
+        @registry.tool(name="caldav_update_event", annotations=UPDATE)
         @guarded("caldav_update_event")
         def caldav_update_event(
             uid: Uid,
@@ -214,7 +213,7 @@ def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
                     "Omitting a field leaves it unchanged."
                 ),
             ] = None,
-        ) -> ToolResult:
+        ) -> CallToolResult:
             """Change an event. Only the fields you give are changed; nothing else is touched.
 
             Use for "move the meeting with X" (start, optionally end), renaming, relocating. To remove a
@@ -240,11 +239,11 @@ def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
 
     if "caldav_delete_event" in enabled:
 
-        @mcp.tool(name="caldav_delete_event", annotations=DESTRUCTIVE)
+        @registry.tool(name="caldav_delete_event", annotations=DESTRUCTIVE)
         @guarded("caldav_delete_event")
         def caldav_delete_event(
             uid: Uid, scope: Scope = None, instance: Instance = None, etag: Etag = None, calendar: CalendarOpt = None
-        ) -> ToolResult:
+        ) -> CallToolResult:
             """Delete an event, one occurrence of a repeating event, or an occurrence and everything after it.
 
             For a repeating event `scope` is required; deleting 'series' removes every occurrence. The
@@ -256,13 +255,13 @@ def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
 
     if "caldav_move_event" in enabled:
 
-        @mcp.tool(name="caldav_move_event", annotations=DESTRUCTIVE)
+        @registry.tool(name="caldav_move_event", annotations=DESTRUCTIVE)
         @guarded("caldav_move_event")
         def caldav_move_event(
             uid: Uid,
             target_calendar: Annotated[str, Field(description="Calendar name or id to move it to.")],
             source_calendar: Annotated[str | None, Field(description="Calendar it is in now. Omit to find it.")] = None,
-        ) -> ToolResult:
+        ) -> CallToolResult:
             """Move an event (a whole series, if it repeats) to another calendar, keeping its uid.
 
             Uses the server's own MOVE where it has one, otherwise copies and then deletes, undoing the copy if

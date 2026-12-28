@@ -1,6 +1,7 @@
 """The assembled server: which tools exist, and how it behaves over real HTTP."""
 
 import asyncio
+import logging
 import socket
 import threading
 import time
@@ -8,14 +9,16 @@ import urllib.error
 import urllib.request
 from collections.abc import Iterator
 
+import httpx2
 import pytest
 import uvicorn
-from fastmcp import Client
-from fastmcp.client.transports import StreamableHttpTransport
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
 
-from caldav_mcp.app import create_server, middleware_for
+from caldav_mcp.app import create_server, http_app
 from caldav_mcp.catalogue import ALL_TOOLS, READ_TOOLS
 from caldav_mcp.config import Config, load_config
+from tests.helpers import text
 
 KEY = "unit-test-key-0123456789"
 
@@ -34,7 +37,7 @@ def make_config(**extra: str) -> Config:
 def registered(config: Config) -> set[str]:
     async def names() -> set[str]:
         async with Client(create_server(config)) as client:
-            return {tool.name for tool in await client.list_tools()}
+            return {tool.name for tool in (await client.list_tools()).tools}
 
     return asyncio.run(names())
 
@@ -59,7 +62,7 @@ class TestRegistration:
     def test_every_read_tool_is_marked_read_only_and_described(self):
         async def tools():
             async with Client(create_server(make_config())) as client:
-                return await client.list_tools()
+                return (await client.list_tools()).tools
 
         for tool in asyncio.run(tools()):
             assert tool.annotations is not None
@@ -69,12 +72,38 @@ class TestRegistration:
             assert "pro mode" not in (tool.description or "").lower()
 
 
+class TestCalls:
+    def call(self, tool: str, **args: object) -> tuple[bool, str]:
+        async def run():
+            async with Client(create_server(make_config())) as client:
+                return await client.call_tool(tool, args)
+
+        result = asyncio.run(run())
+        return bool(result.is_error), text(result)
+
+    def test_an_unknown_argument_is_refused_not_ignored(self):
+        failed, answer = self.call("caldav_delete_event", uid="u", scoep="instance")
+        assert failed and "scoep" in answer
+
+    def test_every_tool_says_that_it_takes_no_other_arguments(self):
+        async def tools():
+            async with Client(create_server(make_config())) as client:
+                return (await client.list_tools()).tools
+
+        assert all(tool.input_schema["additionalProperties"] is False for tool in asyncio.run(tools()))
+
+    def test_an_error_reaches_the_agent_as_written_and_stays_out_of_the_log(self, caplog):
+        caplog.set_level(logging.INFO)  # what main() sets
+        failed, answer = self.call("caldav_get_events", start="private words")
+        assert failed and answer.startswith("Could not read 'private words'")
+        assert "private words" not in caplog.text
+
+
 @pytest.fixture
 def live() -> Iterator[str]:
     """The real HTTP app with the real middleware, on a free port."""
     config = make_config()
-    mcp = create_server(config)
-    app = mcp.http_app(path="/mcp", middleware=middleware_for(config), transport="streamable-http", stateless_http=True)
+    app = http_app(create_server(config), config)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -111,15 +140,15 @@ class TestOverHttp:
 
     def test_with_the_key_a_client_can_list_tools(self, live):
         async def tools() -> set[str]:
-            transport = StreamableHttpTransport(f"{live}/mcp", headers={"authorization": f"Bearer {KEY}"})
-            async with Client(transport) as client:
-                return {t.name for t in await client.list_tools()}
+            http = httpx2.AsyncClient(headers={"authorization": f"Bearer {KEY}"})
+            async with http, Client(streamable_http_client(f"{live}/mcp", http_client=http)) as client:
+                return {t.name for t in (await client.list_tools()).tools}
 
         assert set(READ_TOOLS) <= asyncio.run(tools())
 
     def test_without_the_key_not_even_tools_list_is_visible(self, live, caplog):
         async def attempt() -> None:
-            async with Client(StreamableHttpTransport(f"{live}/mcp")) as client:
+            async with Client(f"{live}/mcp") as client:
                 await client.list_tools()
 
         with pytest.raises(Exception):  # noqa: B017 - the client's error text is generic; the audit log is the proof

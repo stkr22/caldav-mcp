@@ -4,15 +4,14 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastmcp import FastMCP
-from fastmcp.tools import ToolResult
+from mcp.types import CallToolResult
 from pydantic import Field
 
 from caldav_mcp import ops
 from caldav_mcp.errors import ToolInputError
 from caldav_mcp.inputs import MAX_SUMMARY, text_field
 from caldav_mcp.results import untrusted_result
-from caldav_mcp.tools.common import CREATE, DESTRUCTIVE, App, guarded
+from caldav_mcp.tools.common import CREATE, DESTRUCTIVE, App, Registry, guarded
 
 _ROLES = ("REQ-PARTICIPANT", "OPT-PARTICIPANT", "CHAIR", "NON-PARTICIPANT")
 Uid = Annotated[str, Field(description="The event's uid, exactly as another tool returned it.")]
@@ -27,11 +26,11 @@ Etag = Annotated[
 CalendarOpt = Annotated[str | None, Field(description="Calendar name or id. Omit when the uid is enough.")]
 
 
-def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
+def register(registry: Registry, app: App, enabled: frozenset[str]) -> None:
     """Register the attendee tools that are enabled."""
     if "caldav_add_attendee" in enabled:
 
-        @mcp.tool(name="caldav_add_attendee", annotations=CREATE)
+        @registry.tool(name="caldav_add_attendee", annotations=CREATE)
         @guarded("caldav_add_attendee")
         def caldav_add_attendee(
             uid: Uid,
@@ -41,7 +40,7 @@ def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
             scope: Scope = None,
             etag: Etag = None,
             calendar: CalendarOpt = None,
-        ) -> ToolResult:
+        ) -> CallToolResult:
             """Add an attendee to an event.
 
             Depending on the server, this can email the person an invitation. Adding someone already on
@@ -58,11 +57,11 @@ def register(mcp: FastMCP, app: App, enabled: frozenset[str]) -> None:
 
     if "caldav_remove_attendee" in enabled:
 
-        @mcp.tool(name="caldav_remove_attendee", annotations=DESTRUCTIVE)
+        @registry.tool(name="caldav_remove_attendee", annotations=DESTRUCTIVE)
         @guarded("caldav_remove_attendee")
         def caldav_remove_attendee(
             uid: Uid, email: Email, scope: Scope = None, etag: Etag = None, calendar: CalendarOpt = None
-        ) -> ToolResult:
+        ) -> CallToolResult:
             """Remove an attendee from an event. The answer lists the attendees left."""
             found = ops.locate(app, uid, calendar)
             return untrusted_result(

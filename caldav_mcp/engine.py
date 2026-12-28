@@ -28,7 +28,7 @@ from caldav.search import CalDAVSearcher
 
 from caldav_mcp.constants import UID_DOMAIN
 from caldav_mcp.dates import Range
-from caldav_mcp.errors import EventNotFoundError, to_tool_error
+from caldav_mcp.errors import EventNotFoundError, error_message
 from caldav_mcp.events import EventView, format_value, view_from_component
 from caldav_mcp.filters import Node, ServerPlan, matches, plan_server_filter
 from caldav_mcp.sanitize import sanitize_short_text
@@ -89,7 +89,7 @@ def fetch_events(session: Session, calendars: list[CalendarInfo], rng: Range, no
                 found = searcher.search(info.handle)
             except Exception as exc:
                 failures.append(exc)
-                out.errors.append({"calendar": info.label(), "error": str(to_tool_error(exc, "search"))})
+                out.errors.append({"calendar": info.label(), "error": error_message(exc, "search")})
                 continue
             for event in found:
                 _collect(out, event, info, rng, node, tz)

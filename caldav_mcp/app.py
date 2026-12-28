@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
 import sys
 from collections.abc import Callable
 from datetime import datetime
+from importlib.metadata import version
 from typing import Any
 
-from fastmcp import FastMCP
-from starlette.middleware import Middleware
+import uvicorn
+from mcp.server import MCPServer
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse
 
@@ -21,7 +23,7 @@ from caldav_mcp.ratelimit import RateLimiter
 from caldav_mcp.session import Session
 from caldav_mcp.toolfilter import build_tool_filter
 from caldav_mcp.tools import attendees, read, write
-from caldav_mcp.tools.common import App
+from caldav_mcp.tools.common import App, Registry
 
 log = logging.getLogger("caldav-mcp")
 
@@ -41,40 +43,55 @@ Ids and uids come from other tools' answers; do not compose them by hand."""
 
 def create_server(
     config: Config, session: Session | None = None, clock: Callable[[], datetime] | None = None
-) -> FastMCP:
+) -> MCPServer:
     """Build the MCP server with exactly the tools the configuration allows."""
     tool_filter = build_tool_filter(config.allow_tools, config.deny_tools, read_only=config.read_only)
     for name in tool_filter.suppressed_by_read_only:
         log.warning("%s is named in CALDAV_ALLOW_TOOLS but read-only mode is on, so it is not registered", name)
     app = App(config=config, session=session or Session(config), **({"clock": clock} if clock else {}))
-    mcp = FastMCP("caldav-mcp", instructions=INSTRUCTIONS)
+    registry = Registry()
+    read.register(registry, app, tool_filter.enabled)
+    write.register(registry, app, tool_filter.enabled)
+    attendees.register(registry, app, tool_filter.enabled)
+    mcp = MCPServer(
+        "caldav-mcp",
+        instructions=INSTRUCTIONS,
+        version=version("caldav-mcp"),
+        tools=registry.tools,
+        log_level=None,  # main() sets up logging
+    )
 
     @mcp.custom_route(HEALTH_PATH, methods=["GET"])
     async def health(_request: Request) -> PlainTextResponse:
         return PlainTextResponse("ok")
 
-    read.register(mcp, app, tool_filter.enabled)
-    write.register(mcp, app, tool_filter.enabled)
-    attendees.register(mcp, app, tool_filter.enabled)
     return mcp
 
 
-def _uvicorn_config(config: Config) -> dict[str, Any] | None:
+def _tls(config: Config) -> dict[str, Any]:
     if not config.tls_cert:
-        return None
+        return {}
     tls = {"ssl_certfile": config.tls_cert, "ssl_keyfile": config.tls_key}
     if config.ca_bundle:
         tls["ssl_ca_certs"] = config.ca_bundle
     return tls
 
 
-def middleware_for(config: Config) -> list[Middleware]:
-    """Return the HTTP middleware the configuration calls for: the API-key check, unless explicitly opted out."""
+def http_app(mcp: MCPServer, config: Config) -> Starlette:
+    """Return the ASGI app: MCP over streamable HTTP behind the API-key check, unless that is explicitly opted out."""
+    app = mcp.streamable_http_app(
+        streamable_http_path=config.path,
+        stateless_http=True,
+        # Callers reach the server under any name (a Kubernetes service, a proxy), and the SDK would accept only
+        # localhost. The check stops a web page from using a browser's access; a page does not have the API key.
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
     if not config.api_key:
         log.warning("CALDAV_MCP_ALLOW_NO_AUTH=true: the MCP endpoint accepts ANY caller. Do not expose it.")
-        return []
+        return app
     limiter = RateLimiter(config.rate_limit_max_failures, config.rate_limit_window_seconds)
-    return [Middleware(ApiKeyMiddleware, api_key=config.api_key, limiter=limiter, trust_proxy=config.trust_proxy)]
+    app.add_middleware(ApiKeyMiddleware, api_key=config.api_key, limiter=limiter, trust_proxy=config.trust_proxy)
+    return app
 
 
 def main() -> None:
@@ -85,16 +102,10 @@ def main() -> None:
     except ConfigError as exc:
         sys.stderr.write(f"caldav-mcp: {exc}\n")
         raise SystemExit(1) from None
-    mcp = create_server(config)
-    asyncio.run(
-        mcp.run_http_async(
-            show_banner=False,
-            transport="streamable-http",
-            host="0.0.0.0",  # noqa: S104 - container entrypoint; exposure is the deployment's decision
-            port=config.port,
-            path=config.path,
-            uvicorn_config=_uvicorn_config(config),
-            middleware=middleware_for(config),
-            stateless_http=True,
-        )
+    uvicorn.run(
+        http_app(create_server(config), config),
+        host="0.0.0.0",  # noqa: S104 - container entrypoint; exposure is the deployment's decision
+        port=config.port,
+        timeout_graceful_shutdown=2,
+        **_tls(config),
     )
