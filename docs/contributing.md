@@ -38,7 +38,7 @@ The clock is fixed at Wednesday 2026-11-25 15:30 Europe/Berlin, so every relativ
 ## Releasing
 
 release-please (`.github/workflows/release-please.yml`) opens a release PR from the conventional commits on `main`:
-`fix:` and `feat:` lead to a release, `test:`, `ci:`, `docs:` and `chore:` do not. The PR sets the version in
+`feat:`, `fix:`, `perf:` and `docs:` lead to a release; `test:`, `ci:`, `refactor:` and `chore:` do not. The PR sets the version in
 `pyproject.toml` and `uv.lock` and writes `CHANGELOG.md` from the commit subjects, so do not bump versions by hand.
 
 Merging the release PR creates the tag and the GitHub release, and the release builds the `Containerfile` for

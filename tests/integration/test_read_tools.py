@@ -5,6 +5,9 @@ NOW is Wednesday 2026-11-25 15:30 Europe/Berlin (see conftest).
 
 from __future__ import annotations
 
+import pytest
+from caldav.lib.error import PutError
+
 from tests.integration.conftest import ics, timed, titles
 
 
@@ -155,7 +158,6 @@ class TestGetEventByUidWithoutRrule:
                     "20261201T100000",
                     "20261201T110000",
                     "RDATE;TZID=Europe/Berlin:20261208T100000,20261215T100000",
-                    "RDATE;VALUE=PERIOD:20261222T090000Z/PT1H",
                 )
             )
         )
@@ -164,9 +166,18 @@ class TestGetEventByUidWithoutRrule:
         assert answer["series"]["extra_dates"] == [
             "2026-12-08T10:00+01:00",
             "2026-12-15T10:00+01:00",
-            "2026-12-22T10:00+01:00/2026-12-22T11:00+01:00",
         ]
         assert any("`scope`" in n and "`instance`" in n for n in answer["notes"])
+
+    def test_an_extra_date_with_its_own_length_shows_both_ends(self, agent, cal):
+        event = timed("rp", "Course", "20261201T100000", "20261201T110000", "RDATE;VALUE=PERIOD:20261222T090000Z/PT1H")
+        try:
+            cal.save_event(ics(event))
+        except PutError:
+            pytest.skip("this Radicale cannot read a period in RDATE (its vobject is 0.9.9 or older)")
+        answer = agent.call("caldav_get_event_by_uid", uid="rp")
+        assert answer["event"]["recurring"] is True
+        assert answer["series"]["extra_dates"] == ["2026-12-22T10:00+01:00/2026-12-22T11:00+01:00"]
 
     def test_a_reported_extra_date_can_be_deleted_on_its_own(self, agent, cal):
         cal.save_event(
