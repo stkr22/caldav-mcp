@@ -1,10 +1,9 @@
 name: Container Push
 
-# A pushed v* tag publishes ghcr.io/stkr22/caldav-mcp at <version>.
+# release-please creates the GitHub release; a bare v* tag publishes nothing.
 on:
-  push:
-    tags:
-      - "v*"
+  release:
+    types: [published]
 
 jobs:
   push:
@@ -42,6 +41,7 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
           tags: |
             ghcr.io/${{ github.repository }}:latest
+            ghcr.io/${{ github.repository }}:${{ github.sha }}
             ghcr.io/${{ github.repository }}:${{ env.VERSION }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

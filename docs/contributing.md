@@ -15,6 +15,7 @@ MOVE - is behaviour of the protocol, not of our code.
 
 * Dev container: the `radicale` service in `.devcontainer/compose.yml` listens at `http://radicale:5232` on the compose
   network (`CALDAV_TEST_URL` is preset; account in `tests/integration/radicale/users`).
+  After a change to `tests/integration/radicale/` or the compose file, rebuild the dev container to apply it.
 * Without Docker: `RADICALE_PORT=5233 tests/integration/radicale-local.sh`, then
   `CALDAV_TEST_URL=http://127.0.0.1:5233 uv run pytest tests/integration`.
 * Nothing answering skips the suite locally; `CALDAV_REQUIRE_INTEGRATION=1` (CI) makes that a failure.
@@ -36,5 +37,10 @@ The clock is fixed at Wednesday 2026-11-25 15:30 Europe/Berlin, so every relativ
 
 ## Releasing
 
-A pushed `v*` tag builds the `Containerfile` for `linux/amd64` and `linux/arm64` and publishes it
-(`.github/workflows/container-push.yml`).
+release-please (`.github/workflows/release-please.yml`) opens a release PR from the conventional commits on `main`:
+`fix:` and `feat:` lead to a release, `test:`, `ci:`, `docs:` and `chore:` do not. The PR sets the version in
+`pyproject.toml` and `uv.lock` and writes `CHANGELOG.md` from the commit subjects, so do not bump versions by hand.
+
+Merging the release PR creates the tag and the GitHub release, and the release builds the `Containerfile` for
+`linux/amd64` and `linux/arm64` and publishes it (`.github/workflows/container-build-push.yml`). Pushing a tag alone
+publishes nothing. The repository needs the secrets `APP_ID` and `APP_PRIVATE_KEY`.
