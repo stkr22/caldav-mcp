@@ -365,7 +365,7 @@ def update(
         cal.add_missing_timezones()
     affected_uid = str(master["uid"])
     if new_resource is not None:
-        affected_uid = _save_split(found, new_resource)
+        affected_uid = _save_split(found, new_resource, rid, cfg.tz)
     else:
         found.resource.save(increase_seqno=False)
     stored = locate(app, affected_uid, found.info.id)
@@ -401,13 +401,43 @@ def _is_first(master: Event, rid: date | datetime, tz: tzinfo) -> bool:
     return instant(master.start, tz) == instant(rid, tz)
 
 
-def _save_split(found: Located, fresh: Calendar) -> str:
-    """Create the new series first, then shorten the old one; undo the first if the second fails."""
+def _reread(found: Located, uid: str) -> Any | None:
+    """Return the stored original after a write to it failed, or None if it is gone.
+
+    A failed request says nothing about what the server did: the answer may have been lost after the write took
+    effect. Undoing the first half without looking would then delete the only copy left.
+    """
+    try:
+        return found.info.handle.get_event_by_uid(uid)
+    except dav.NotFoundError:
+        return None
+
+
+def _still_has(resource: Any, rid: Any, tz: tzinfo) -> bool:
+    try:
+        resolve_instance(resource.icalendar_instance, rid, tz)
+    except ToolInputError:
+        return False
+    return True
+
+
+def _save_split(found: Located, fresh: Calendar, rid: Any, tz: tzinfo) -> str:
+    """Create the new series first, then shorten the old one; undo the first if the second did not happen."""
     new_uid = str(split(fresh)[0]["uid"])
     found.info.handle.save_event(fresh.to_ical().decode("utf-8"), no_overwrite=True)
     try:
         found.resource.save(increase_seqno=False)
     except Exception:
+        try:
+            original = _reread(found, str(events_of(found.resource.icalendar_instance)[0]["uid"]))
+        except Exception:
+            raise ConflictError(
+                "Shortening the original series failed after the new one was created, and the result could not be "
+                f"checked. The new series (uid {new_uid}) was kept so that no occurrence is lost; read both series "
+                "again: if the original still has the later occurrences, delete one of the two."
+            ) from None
+        if original is None or not _still_has(original, rid, tz):
+            return new_uid  # the original no longer has these occurrences, so the new series must stay
         try:
             created = found.info.handle.get_event_by_uid(new_uid)
             created.delete()
@@ -518,6 +548,9 @@ def move(app: App, found: Located, target: CalendarInfo) -> dict[str, Any]:
     }
 
 
+_COPIED = "copy then delete (the server does not offer MOVE)"
+
+
 def _copy_then_delete(found: Located, target: CalendarInfo) -> str:
     raw = found.resource.raw_data or found.resource.data
     target.handle.save_event(
@@ -526,14 +559,23 @@ def _copy_then_delete(found: Located, target: CalendarInfo) -> str:
     try:
         _delete_resource(found)
     except Exception:
+        uid = str(events_of(found.resource.icalendar_instance)[0]["uid"])
         try:
-            uid = str(events_of(found.resource.icalendar_instance)[0]["uid"])
+            original = _reread(found, uid)
+        except Exception:
+            raise ConflictError(
+                "Deleting the original failed after copying, and the result could not be checked. The copy was kept so "
+                "that the event is not lost; it may now exist in both calendars. Read both before changing anything."
+            ) from None
+        if original is None:
+            return _COPIED  # it was deleted after all; only the answer was lost
+        try:
             target.handle.get_event_by_uid(uid).delete()
             undone = "The copy was removed again, so nothing changed."
         except Exception:
             undone = "The copy in the target could NOT be removed; the event now exists in both calendars."
         raise ConflictError(f"Deleting the original failed after copying. {undone}") from None
-    return "copy then delete (the server does not offer MOVE)"
+    return _COPIED
 
 
 # --- attendees ---------------------------------------------------------------------------------------------------
