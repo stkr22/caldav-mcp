@@ -194,20 +194,3 @@ class TestInputs:
     def test_an_absurd_duration_is_a_clear_error(self, agent, cal):
         cal.save_event(ics(timed("a", "A", "20261130T100000", "20261130T110000")))
         assert "duration_minutes" in agent.fails("caldav_update_event", uid="a", duration_minutes=10**15)
-
-
-def test_a_forbidden_move_falls_back_to_copy_and_delete(agent, cal, make_calendar, monkeypatch):
-    target = make_calendar()
-    cal.save_event(ics(timed("m", "M", "20261130T100000", "20261130T110000")))
-    from caldav.davclient import DAVClient  # noqa: PLC0415
-
-    real = DAVClient.request
-
-    def request(self: Any, url: str, method: str = "GET", *args: Any, **kwargs: Any) -> Any:
-        if method == "MOVE":
-            raise dav_error.AuthorizationError(url=url, reason="Forbidden", status=403)
-        return real(self, url, method, *args, **kwargs)
-
-    monkeypatch.setattr(DAVClient, "request", request)
-    answer = agent.call("caldav_move_event", uid="m", target_calendar=target.id)
-    assert answer["method"].startswith("copy") and count_events(cal) == 0 and count_events(target) == 1

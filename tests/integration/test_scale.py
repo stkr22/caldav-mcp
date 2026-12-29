@@ -5,9 +5,10 @@ from __future__ import annotations
 import time
 from datetime import date, timedelta
 
+import niquests
 import pytest
 
-from tests.integration.conftest import count_events, ics, timed
+from tests.integration.conftest import PASSWORD, USER, count_events, ics, timed
 
 EVENTS = 1500
 REPEATING = 5
@@ -35,7 +36,11 @@ def big(dav):
         events.append(timed(f"daily{n}", f"Daily {n}", "20260101T070000", "20260101T071500", "RRULE:FREQ=DAILY"))
     # Radicale stores a calendar PUT to the collection as one resource per event; 1,500 single PUTs take two minutes.
     whole = ics("X-WR-CALNAME:scale-test\r\n", *events)
-    dav.request(str(cal.url), "PUT", whole, {"Content-Type": "text/calendar; charset=utf-8"})
+    # Its own request, because that one takes about 15 s, which is where the shared client gives up.
+    headers = {"Content-Type": "text/calendar; charset=utf-8"}
+    niquests.put(
+        str(cal.url), data=whole.encode(), headers=headers, auth=(USER, PASSWORD), timeout=200
+    ).raise_for_status()
     assert count_events(cal) == EVENTS + REPEATING
     yield cal
     cal.delete()
