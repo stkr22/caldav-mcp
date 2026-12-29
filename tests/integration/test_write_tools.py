@@ -378,7 +378,7 @@ class TestRecurringUpdate:
         assert raw(series, "s1") == before
 
     def test_renaming_the_series_keeps_the_moved_and_the_cancelled_occurrence(self, agent, series):
-        """The upstream bug: this used to destroy the exception at 23 Nov."""
+        """Writing back only the first component would destroy the exception at 23 Nov."""
         agent.call("caldav_update_event", uid="s1", scope="series", summary="Daily sync")
         listing = self.listing(agent, series)
         assert "2026-11-23T15:00 Standup (moved)" in listing

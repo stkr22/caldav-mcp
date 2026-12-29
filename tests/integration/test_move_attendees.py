@@ -122,10 +122,6 @@ class TestAttendees:
         assert 'CN="Bob B"' in text or "CN=Bob B" in text
         assert "PARTSTAT=NEEDS-ACTION" in text and "RSVP=TRUE" in text and "ROLE=REQ-PARTICIPANT" in text
 
-    def test_adding_an_existing_attendee_changes_nothing_and_says_so(self, agent, meeting):
-        answer = agent.call("caldav_add_attendee", uid="a1", email="ANNA@example.com")
-        assert any("already an attendee" in n for n in answer["notes"]) and self.emails(meeting) == ["anna@example.com"]
-
     def test_remove(self, agent, meeting):
         agent.call("caldav_add_attendee", uid="a1", email="bob@example.com")
         answer = agent.call("caldav_remove_attendee", uid="a1", email="anna@example.com")
@@ -162,41 +158,3 @@ class TestAttendees:
             "caldav_add_attendee", uid="a1", email="b@example.com", etag=stale
         )
         assert self.emails(meeting) == ["anna@example.com"]
-
-
-class TestToolSurface:
-    def names(self, config, cal, **changes):
-        import asyncio  # noqa: PLC0415
-        from dataclasses import replace  # noqa: PLC0415
-
-        from mcp import Client  # noqa: PLC0415
-
-        from caldav_mcp.app import create_server  # noqa: PLC0415
-
-        async def run():
-            async with Client(create_server(replace(config, **changes))) as client:
-                return {t.name for t in (await client.list_tools()).tools}
-
-        return asyncio.run(run())
-
-    def test_all_eleven_tools_are_registered_by_default(self, config, cal):
-        assert len(self.names(config, cal)) == 11
-
-    def test_read_only_registers_only_the_five_read_tools(self, config, cal):
-        assert self.names(config, cal, read_only=True) == {
-            "caldav_get_event_by_uid",
-            "caldav_get_events",
-            "caldav_get_freebusy",
-            "caldav_list_calendars",
-            "caldav_search_events",
-        }
-
-    def test_the_deployment_allow_list_gives_exactly_eight_tools(self, config, cal):
-        allow = "caldav_list_calendars,caldav_get_events,caldav_search_events,caldav_get_event_by_uid,caldav_get_freebusy,caldav_create_event,caldav_update_event,caldav_delete_event"
-        names = self.names(config, cal, allow_tools=allow)
-        assert len(names) == 8 and not names & {"caldav_move_event", "caldav_add_attendee", "caldav_remove_attendee"}
-
-    def test_move_and_attendee_tools_can_each_be_denied_alone(self, config, cal):
-        for denied in ("caldav_move_event", "caldav_add_attendee", "caldav_remove_attendee"):
-            names = self.names(config, cal, deny_tools=denied)
-            assert denied not in names and len(names) == 10

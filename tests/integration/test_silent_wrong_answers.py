@@ -147,7 +147,7 @@ class TestAttendees:
         from caldav.calendarobjectresource import Event  # noqa: PLC0415
 
         monkeypatch.setattr(Event, "save", lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("wrote")))
-        answer = agent.call("caldav_add_attendee", uid="a", email="x@example.com")
+        answer = agent.call("caldav_add_attendee", uid="a", email="X@Example.com")
         assert any("nothing changed" in n for n in answer["notes"]) and len(answer["attendees"]) == 1
 
     def test_changes_update_last_modified(self, agent, cal):

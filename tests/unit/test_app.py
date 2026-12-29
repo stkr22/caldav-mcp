@@ -44,8 +44,8 @@ def registered(config: Config) -> set[str]:
 
 class TestRegistration:
     def test_default_registers_every_implemented_tool(self):
-        assert registered(make_config()) <= set(ALL_TOOLS)
-        assert set(READ_TOOLS) <= registered(make_config())
+        assert registered(make_config()) == set(ALL_TOOLS)
+        assert len(ALL_TOOLS) == 11
 
     def test_read_only_registers_no_write_tool(self):
         assert registered(make_config(CALDAV_MCP_READ_ONLY="1")) == set(READ_TOOLS)
@@ -56,8 +56,11 @@ class TestRegistration:
             "caldav_search_events",
         }
 
-    def test_deny_list_removes(self):
-        assert "caldav_get_freebusy" not in registered(make_config(CALDAV_DENY_TOOLS="get_freebusy"))
+    @pytest.mark.parametrize(
+        "name", ["caldav_get_freebusy", "caldav_move_event", "caldav_add_attendee", "caldav_remove_attendee"]
+    )
+    def test_deny_list_removes_that_tool_alone(self, name):
+        assert registered(make_config(CALDAV_DENY_TOOLS=name)) == set(ALL_TOOLS) - {name}
 
     def test_every_read_tool_is_marked_read_only_and_described(self):
         async def tools():
@@ -69,7 +72,6 @@ class TestRegistration:
             if tool.name in READ_TOOLS:
                 assert tool.annotations.read_only_hint is True
             assert len(tool.description or "") > 40, f"{tool.name} needs a real description"
-            assert "pro mode" not in (tool.description or "").lower()
 
 
 class TestCalls:

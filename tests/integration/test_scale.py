@@ -7,9 +7,10 @@ from datetime import date, timedelta
 
 import pytest
 
-from tests.integration.conftest import ics, timed
+from tests.integration.conftest import count_events, ics, timed
 
 EVENTS = 1500
+REPEATING = 5
 pytestmark = [pytest.mark.slow, pytest.mark.timeout(300)]
 
 
@@ -17,23 +18,25 @@ pytestmark = [pytest.mark.slow, pytest.mark.timeout(300)]
 def big(dav):
     cal = dav.principal().make_calendar(name="scale-test")
     start = date(2026, 1, 1)
+    events = []
     for i in range(EVENTS):
         day = start + timedelta(days=i % 365)
         hour = 8 + i % 9
-        title = "Quarterly review" if i % 100 == 0 else f"Meeting {i}"
-        cal.save_event(
-            ics(
-                timed(
-                    f"e{i}",
-                    title,
-                    f"{day:%Y%m%d}T{hour:02d}0000",
-                    f"{day:%Y%m%d}T{hour:02d}3000",
-                    f"DESCRIPTION:{'padding ' * 100}",
-                )
+        events.append(
+            timed(
+                f"e{i}",
+                "Quarterly review" if i % 100 == 0 else f"Meeting {i}",
+                f"{day:%Y%m%d}T{hour:02d}0000",
+                f"{day:%Y%m%d}T{hour:02d}3000",
+                f"DESCRIPTION:{'padding ' * 100}",
             )
         )
-    for n in range(5):
-        cal.save_event(ics(timed(f"daily{n}", f"Daily {n}", "20260101T070000", "20260101T071500", "RRULE:FREQ=DAILY")))
+    for n in range(REPEATING):
+        events.append(timed(f"daily{n}", f"Daily {n}", "20260101T070000", "20260101T071500", "RRULE:FREQ=DAILY"))
+    # Radicale stores a calendar PUT to the collection as one resource per event; 1,500 single PUTs take two minutes.
+    whole = ics("X-WR-CALNAME:scale-test\r\n", *events)
+    dav.request(str(cal.url), "PUT", whole, {"Content-Type": "text/calendar; charset=utf-8"})
+    assert count_events(cal) == EVENTS + REPEATING
     yield cal
     cal.delete()
 

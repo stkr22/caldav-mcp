@@ -65,3 +65,40 @@ def test_fenced_result_has_warning_fence_and_structured_value():
 def test_fenced_result_without_signals_has_no_warning():
     result = fenced_untrusted_result({"event": {}}, "Title: hi", [])
     assert not text(result, 0).startswith("!!")
+
+
+def test_budget_keeps_every_entry_that_fits():
+    """One more entry would exceed the ceiling, at every ceiling: not a single event is dropped needlessly."""
+    events = [{"n": i, "pad": "x" * 50} for i in range(30)]
+    for ceiling in range(400, 1600, 37):
+        out = budget({"count": 30, "events": events}, "f", max_bytes=ceiling)
+        kept = len(out["events"])
+        assert emitted_bytes(out) <= ceiling
+        assert out["count"] == kept and out["notes"][0].startswith(f"{30 - kept} entries were left out")
+        one_more = {**out, "count": kept + 1, "events": events[: kept + 1]}
+        assert emitted_bytes(one_more) > ceiling
+
+
+def test_budget_accepts_an_answer_of_exactly_the_ceiling():
+    data = {"events": [{"n": 1}, {"n": 2}]}
+    assert budget(data, "f", max_bytes=emitted_bytes(data)) is data
+
+
+def test_budget_cuts_the_largest_list_and_then_the_next():
+    data = {"count": 2, "events": [{"p": "x" * 300}] * 2, "conflicts": [{"p": "y" * 100}] * 40}
+    out = budget(data, "f", max_bytes=2500)
+    assert len(out["events"]) == 2 and out["count"] == 2 and 1 < len(out["conflicts"]) < 40
+    out = budget(data, "f", max_bytes=600)
+    assert (len(out["events"]), len(out["conflicts"]), out["count"]) == (1, 1, 1)
+    assert out["notes"][0].startswith("40 entries were left out")
+
+
+def test_budget_speaks_of_one_entry_in_the_singular():
+    data = {"events": [{"p": "x" * 300}] * 2}
+    assert budget(data, "f", max_bytes=500)["notes"][0].startswith("1 entry was left out")
+
+
+def test_fenced_result_carries_the_description_once():
+    result = fenced_untrusted_result({"event": {"uid": "u", "description": "secret plan"}}, "secret plan", [])
+    assert "secret plan" in text(result, 0) and "secret plan" not in text(result, 1)
+    assert structured(result)["event"]["description"] == "secret plan"
