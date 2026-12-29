@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import ssl
 import sys
 from collections.abc import Callable
 from datetime import datetime
@@ -68,12 +69,14 @@ def create_server(
     return mcp
 
 
-def _tls(config: Config) -> dict[str, Any]:
+def tls_options(config: Config) -> dict[str, Any]:
+    """Return uvicorn's TLS arguments; with a CA bundle, callers must present a certificate it signed."""
     if not config.tls_cert:
         return {}
-    tls = {"ssl_certfile": config.tls_cert, "ssl_keyfile": config.tls_key}
+    tls: dict[str, Any] = {"ssl_certfile": config.tls_cert, "ssl_keyfile": config.tls_key}
     if config.ca_bundle:
-        tls["ssl_ca_certs"] = config.ca_bundle
+        # uvicorn's default, CERT_NONE, would load the bundle and then let everyone in.
+        tls |= {"ssl_ca_certs": config.ca_bundle, "ssl_cert_reqs": ssl.CERT_REQUIRED}
     return tls
 
 
@@ -107,5 +110,5 @@ def main() -> None:
         host="0.0.0.0",  # noqa: S104 - container entrypoint; exposure is the deployment's decision
         port=config.port,
         timeout_graceful_shutdown=2,
-        **_tls(config),
+        **tls_options(config),
     )

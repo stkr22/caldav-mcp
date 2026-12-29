@@ -166,6 +166,17 @@ class TestTimeAndLimits:
         with pytest.raises(ConfigError, match="together"):
             load_config(env(CALDAV_MCP_TLS_CERT="/c.pem"))
 
+    def test_a_key_of_exactly_the_minimum_length_is_accepted(self):
+        assert load_config(env(CALDAV_MCP_API_KEY="k" * 16)).api_key == "k" * 16
+
+    def test_a_user_name_alone_in_the_url_is_refused(self):
+        with pytest.raises(ConfigError, match="credentials"):
+            load_config(env(CALDAV_URL="https://me@dav.example.net/"))
+
+    def test_a_client_ca_without_tls_is_refused_not_ignored(self):
+        with pytest.raises(ConfigError, match="CALDAV_MCP_TLS_CA_BUNDLE"):
+            load_config(env(CALDAV_MCP_TLS_CA_BUNDLE="/ca.pem"))
+
 
 def test_tools_that_never_listen_need_no_inbound_key():
     e = env()
@@ -176,7 +187,7 @@ def test_tools_that_never_listen_need_no_inbound_key():
 
 
 def test_the_image_does_not_depend_on_a_system_time_zone_database():
-    """Alpine images ship none. Without the tzdata package a named zone fails (the old server fell back to UTC)."""
+    """Alpine images ship none. Without the tzdata package a named zone fails."""
     import tzdata  # noqa: F401, PLC0415 - the point is that it is importable
 
     assert load_config(env(TZ="Europe/London")).tz_name == "Europe/London"

@@ -204,6 +204,12 @@ def load_config(env: MutableMapping[str, str], *, scrub: bool = True, serving: b
     tls_key = env.get("CALDAV_MCP_TLS_KEY", "").strip()
     if bool(tls_cert) != bool(tls_key):
         raise ConfigError("CALDAV_MCP_TLS_CERT and CALDAV_MCP_TLS_KEY must be set together.")
+    ca_bundle = env.get("CALDAV_MCP_TLS_CA_BUNDLE", "").strip()
+    if ca_bundle and not tls_cert:
+        raise ConfigError(
+            "CALDAV_MCP_TLS_CA_BUNDLE asks for client certificates, which needs built-in TLS: set "
+            "CALDAV_MCP_TLS_CERT and CALDAV_MCP_TLS_KEY too."
+        )
 
     tz, tz_name = _timezone(env.get("TZ", ""))
     return Config(
@@ -218,7 +224,7 @@ def load_config(env: MutableMapping[str, str], *, scrub: bool = True, serving: b
         tz_name=tz_name,
         week_start=_week_start(env.get("CALDAV_WEEK_START")),
         verify_ssl=_verify_ssl(env.get("CALDAV_MCP_CALDAV_VERIFY_SSL")),
-        ca_bundle=env.get("CALDAV_MCP_TLS_CA_BUNDLE", "").strip(),
+        ca_bundle=ca_bundle,
         tls_cert=tls_cert,
         tls_key=tls_key,
         read_only=_tolerant_on(env.get("CALDAV_MCP_READ_ONLY")),
