@@ -35,6 +35,18 @@ class ConflictError(RuntimeError):
     """The event changed on the server since it was read; nothing was written."""
 
 
+class NotCalDAVError(RuntimeError):
+    """The server answered a CalDAV query with something else, so the answer says nothing about the calendar."""
+
+    def __init__(self, status: int) -> None:
+        """Say what came back and where to look."""
+        super().__init__(
+            f"The server's answer is not CalDAV (HTTP {status}): perhaps a login page, a redirect or a proxy's error "
+            "page. Nothing could be read; this does not mean the calendar is empty. Retry once; if it stays, "
+            "CALDAV_URL may be wrong or something in front of the server is answering for it."
+        )
+
+
 class ResultTooLargeError(RuntimeError):
     """An answer cannot be shrunk below the size ceiling."""
 
@@ -60,7 +72,14 @@ def _server_text(exc: dav.DAVError) -> str:
     return " Server said (untrusted text): " + quoted(defuse_auto_fetch(str(reason)), _MAX_SERVER_TEXT)
 
 
-_OWN_ERRORS = (ToolInputError, EventNotFoundError, CalendarNotFoundError, ConflictError, ResultTooLargeError)
+_OWN_ERRORS = (
+    ToolInputError,
+    EventNotFoundError,
+    CalendarNotFoundError,
+    ConflictError,
+    NotCalDAVError,
+    ResultTooLargeError,
+)
 
 
 def _dav_message(exc: dav.DAVError) -> str:

@@ -22,13 +22,35 @@ from dataclasses import dataclass
 from typing import Any
 
 from caldav.davclient import DAVClient
+from lxml import etree  # ty: ignore[missing-module-member]  # lxml ships no type information
 
 from caldav_mcp.config import Config
-from caldav_mcp.errors import CalendarNotFoundError, ToolInputError
+from caldav_mcp.errors import CalendarNotFoundError, NotCalDAVError, ToolInputError
 from caldav_mcp.filters import fold
 from caldav_mcp.sanitize import quoted, sanitize_short_text
 
 CALENDAR_CACHE_SECONDS = 300
+_MULTISTATUS = "{DAV:}multistatus"
+_FIRST_ERROR_STATUS = 400
+
+
+class CheckedClient(DAVClient):
+    """A client that refuses a query's answer when it is not CalDAV.
+
+    The library reads a login page as an answer with no results, which would reach the agent as an empty calendar.
+    """
+
+    def request(self, url: str, method: str = "GET", *args: Any, **kwargs: Any) -> Any:
+        """Send a request; a successful PROPFIND or REPORT must come back as a multistatus document."""
+        try:
+            response = super().request(url, method, *args, **kwargs)
+        except etree.XMLSyntaxError:
+            raise NotCalDAVError(207) from None
+        if method in ("PROPFIND", "REPORT") and response.status < _FIRST_ERROR_STATUS:
+            tree = response.tree
+            if tree is None or next(tree.iter(_MULTISTATUS), None) is None:
+                raise NotCalDAVError(response.status)
+        return response
 
 
 @dataclass(frozen=True)
@@ -71,7 +93,7 @@ class Session:
     def _connection(self) -> DAVClient:
         if self._client is None:
             cfg = self._config
-            self._client = DAVClient(
+            self._client = CheckedClient(
                 url=cfg.url,
                 username=cfg.username,
                 password=cfg.password,
