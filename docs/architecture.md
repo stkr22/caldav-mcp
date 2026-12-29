@@ -1,13 +1,14 @@
 # Architecture
 
 ```
-caldav_mcp/
+src/caldav_mcp/
   app.py          assemble the MCP server, the HTTP app with the key check, /health; main()
-  config.py       environment -> immutable Config (strict/tolerant parsing, scrubs secrets)
+  config.py       Settings (pydantic-settings): one field per variable, plus the rules between them
   catalogue.py    the 11 tool names, declared; READ / WRITE / ESSENTIAL sets
   toolfilter.py   CALDAV_ALLOW_TOOLS / CALDAV_DENY_TOOLS / read-only -> enabled set
   httpauth.py     ASGI API-key middleware; ratelimit.py sliding-window limiter
-  session.py      the DAVClient, one lock, cached calendar list, name/id resolution
+  audit.py        one JSON log line per tool call and per rejected request
+  session.py      the DAVClient (refuses answers that are not CalDAV), one lock, cached calendar list, name/id resolution
   dates.py        keywords and ISO values -> a Range (DST-correct, inclusive date ends)
   events.py       VEVENT -> EventView -> compact dict (sanitised, flagged)
   filters.py      query/where -> tree; local meaning; server-side superset plan
@@ -18,7 +19,7 @@ caldav_mcp/
   results.py      compact JSON, markers, byte budget; errors.py failure -> message
   sanitize.py     untrusted-text handling
   probe.py        read-only capability report (caldav-mcp-probe)
-  tools/          read.py, write.py, attendees.py: schemas and descriptions only
+  tools/          read.py, write.py, attendees.py: schemas and descriptions; common.py: registration, error guard, notes
 ```
 
 ## Data flow of a read
@@ -33,8 +34,13 @@ python-caldav expands recurrences) → local `matches` re-check → `events.shap
 * **Stateless HTTP.** There is no per-session state to lose, so a restart does not strand clients.
 * **One connection, one lock.** One account, one agent: each call is a short critical section bounded by the request
   timeout. The calendar list is cached for five minutes and refreshed when a name is not found.
-* **Whole-resource writes.** The old tools read the first component and wrote it back, destroying exceptions to
-  repeating events. Now the full resource is read, edited in place and written back, conditional on its ETag.
+* **Whole-resource writes.** The full resource is read, edited in place and written back, conditional on its ETag. Writing back
+  only its first component would destroy the exceptions to a repeating event.
+* **Look before undoing.** Splitting a series and moving by copy take two writes. If the second fails, its answer may
+  only have been lost, so the original is read again before the first is undone; if that fails too, both copies stay
+  and the answer says so. A duplicate can be repaired, a lost event cannot.
+* **An answer that is not CalDAV is an error.** python-caldav reads a login page as "no results", which would reach the
+  agent as an empty calendar. `session.CheckedClient` requires a multistatus document for every PROPFIND and REPORT.
 * **Server where it is correct, client where it is not.** Time range: server. Text: server for ASCII `contains` on
   text properties, always re-checked locally. Recurrence expansion: client (consistent across servers). Free/busy:
   computed from events, because that can name the conflict.

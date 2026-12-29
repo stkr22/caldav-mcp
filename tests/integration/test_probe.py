@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from caldav_mcp.probe import main, render, run
+from caldav_mcp.probe import main, run
 from tests.integration.conftest import BASE, BERLIN, PASSWORD, USER, ics, timed
 
 SECRETS = ("TOPSECRET-TITLE", "TOPSECRET-PLACE", "topsecret@example.com", "TOPSECRET-NOTES", "TOPSECRET-CAL")
@@ -62,7 +62,6 @@ def test_facts_cover_what_each_code_path_depends_on(config, populated):
 
 @pytest.mark.parametrize("flag", [[], ["--json"]])
 def test_nothing_from_the_calendar_or_the_connection_is_printed(config, populated, capsys, monkeypatch, flag):
-    # main() scrubs the credentials from the environment as the server does, so set them per call.
     set_connection(monkeypatch, PASSWORD)
     assert main(flag) == 0
     out = capsys.readouterr().out
@@ -70,11 +69,6 @@ def test_nothing_from_the_calendar_or_the_connection_is_printed(config, populate
         assert secret not in out, f"{secret!r} leaked into the probe output"
     if flag:
         assert json.loads(out)["facts"]["calendars"] >= 1
-
-
-def test_the_report_is_plain_lines_of_facts(config, populated):
-    text = render(run(config))
-    assert "time_range_query_status" in text and "\n" in text
 
 
 def test_the_probe_writes_nothing(config, populated):

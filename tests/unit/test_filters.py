@@ -7,7 +7,6 @@ import pytest
 from caldav_mcp.errors import ToolInputError
 from caldav_mcp.events import view_from_component
 from caldav_mcp.filters import (
-    DEFAULT_QUERY_FIELDS,
     MAX_LEAVES,
     build_filter,
     fold,
@@ -153,9 +152,6 @@ class TestLocalMeaning:
     def test_query_combined_with_where_is_an_and(self):
         v = ev("Dentist", "LOCATION:Praxis")
         assert not hit(v, query="lunch", where={"all": [{"field": "location", "op": "exists"}]})
-
-    def test_default_fields_are_the_documented_ones(self):
-        assert DEFAULT_QUERY_FIELDS == ("summary", "location", "description", "categories", "attendee")
 
 
 class TestServerPlan:

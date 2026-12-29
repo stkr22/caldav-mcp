@@ -97,8 +97,8 @@ def _edits(
         categories=categories_field(categories),
         reminders=reminders_field(reminders),
         rrule=rrule_field(rrule),
-        start=parse_value(start, cfg.tz, today, "start") if start else None,
-        end=end_exclusive(parse_value(end, cfg.tz, today, "end")) if end else None,
+        start=parse_value(start, cfg.TZ, today, "start") if start else None,
+        end=end_exclusive(parse_value(end, cfg.TZ, today, "end")) if end else None,
         duration_minutes=duration_minutes,
         clear=wanted,
     )
@@ -163,7 +163,7 @@ def register(registry: Registry, app: App, enabled: frozenset[str]) -> None:
             repeat rule but possibly a different title (likely duplicates; their `created` says which came first).
             """
             title = text_field(summary, "summary", MAX_SUMMARY, required=True) or ""
-            when = new_event_when(start, end, duration_minutes, tz=cfg.tz, today=ops.today_label(app))
+            when = new_event_when(start, end, duration_minutes, tz=cfg.TZ, today=ops.today_label(app))
             extras = {
                 "location": text_field(location, "location", MAX_LOCATION),
                 "description": text_field(description, "description", MAX_DESCRIPTION, multiline=True),
@@ -171,7 +171,7 @@ def register(registry: Registry, app: App, enabled: frozenset[str]) -> None:
                 "reminders": reminders_field(reminders_minutes_before),
                 "rrule": rrule_field(rrule),
             }
-            info = app.session.for_write(calendar or "", cfg.default_calendar)
+            info = app.session.for_write(calendar, cfg.CALDAV_DEFAULT_CALENDAR)
             return untrusted_result(
                 ops.create(app, info=info, summary=title, when=when, extras=extras, check_conflicts=check_conflicts)
             )

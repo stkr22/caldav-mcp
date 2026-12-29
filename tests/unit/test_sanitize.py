@@ -43,6 +43,10 @@ class TestInvisible:
 
     def test_quoted_truncates(self):
         assert quoted("x" * 50, 10) == "x" * 10 + "\u2026"
+        assert quoted("x" * 10, 10) == "x" * 10
+
+    def test_characters_beyond_the_basic_plane_are_escaped_in_full(self):
+        assert escape_invisible("\U000e0041") == "\\U000e0041"
 
 
 class TestAutoFetch:
@@ -83,6 +87,10 @@ class TestSanitizers:
         out = sanitize_text("a\n\n\n\n\nb   c")
         assert out == "a\n\nb c"
         assert sanitize_text("y" * 5000, 100).endswith("(truncated at 100 characters)")
+
+    def test_a_value_of_exactly_the_limit_is_not_marked_as_cut(self):
+        assert sanitize_text("y" * 100, 100) == "y" * 100
+        assert sanitize_short_text("y" * 100, 100) == "y" * 100
 
     def test_input_is_cut_before_the_expensive_passes(self):
         start = time.perf_counter()

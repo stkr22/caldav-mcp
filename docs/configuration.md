@@ -1,8 +1,9 @@
 # Configuration
 
-All configuration is environment variables, read once at startup and validated. A bad value stops the server with a
-message naming the variable; nothing falls back silently. The CalDAV password, username and API key are removed from
-the process environment as soon as they are read.
+All configuration is environment variables, read once at startup and validated with pydantic-settings
+(`src/caldav_mcp/config.py`). For local use a `.env` file in the working directory is read too; a real variable wins over
+it. A bad value stops the server with a message naming the variable, never the value of a secret. A variable that is
+set but empty counts as not set, except for `CALDAV_ALLOW_TOOLS` and `CALDAV_DENY_TOOLS`, where it stops the server.
 
 ## Required
 
@@ -18,7 +19,7 @@ the process environment as soon as they are read.
 |---|---|---|
 | `CALDAV_ALLOW_TOOLS` | all | Exactly one of: comma-separated names; one prefix ending in `*`; the keyword `essential`. |
 | `CALDAV_DENY_TOOLS` | none | Same forms; subtracted from the allow list. |
-| `CALDAV_MCP_READ_ONLY` | `false` | `1`, `true` or `yes` (any case) hides every write tool. Applied last; it always wins. |
+| `CALDAV_MCP_READ_ONLY` | `false` | `true` (or `1`, `yes`, `on`) hides every write tool; an unrecognised value stops the server. Applied last; it always wins. |
 
 Names may be written with or without the `caldav_` prefix. An unknown name, a pattern that matches nothing, a
 mixed form (`caldav_get_*,caldav_x`) or a set-but-empty variable stops the server: a typo in a *deny* list would
@@ -47,7 +48,7 @@ The eleven tools: `caldav_list_calendars`, `caldav_get_events`, `caldav_search_e
 | `CALDAV_MCP_PORT` | `8080` | |
 | `CALDAV_MCP_PATH` | `/mcp` | Not `/health`, which is reserved for the unauthenticated probe route. |
 | `CALDAV_MCP_TLS_CERT`, `CALDAV_MCP_TLS_KEY` | none | Built-in TLS for the MCP endpoint; both or neither. |
-| `CALDAV_MCP_TLS_CA_BUNDLE` | none | Require client certificates signed by this CA. |
+| `CALDAV_MCP_TLS_CA_BUNDLE` | none | Require client certificates signed by this CA, for every connection including `GET /health`. Needs `CALDAV_MCP_TLS_CERT` and `CALDAV_MCP_TLS_KEY`; alone it stops the server from starting. |
 | `CALDAV_MCP_TRUST_PROXY` | `false` | Exactly `true`: behind one proxy that sets `X-Forwarded-For`, rate-limit by its rightmost entry. |
 | `CALDAV_MCP_RATE_LIMIT_MAX_FAILURES` | `10` | Failed key attempts per address before it is blocked (with growing back-off). |
 | `CALDAV_MCP_RATE_LIMIT_WINDOW_SECONDS` | `60` | |
@@ -56,12 +57,12 @@ The eleven tools: `caldav_list_calendars`, `caldav_get_events`, `caldav_search_e
 
 ## Settings that lower protection
 
-Read strictly: only the exact spelling has effect, and an unrecognised value stops the server.
+An unrecognised value stops the server. Those shown with `=true` take exactly `true` or `false`, nothing else.
 
 | Variable | |
 |---|---|
 | `CALDAV_MCP_ALLOW_NO_AUTH=true` | Run without an API key. Logs a warning at startup. |
-| `CALDAV_MCP_CALDAV_VERIFY_SSL=false` | Do not verify the CalDAV server's certificate (default `true`; only `true`/`false`/`1`/`0`/`yes`/`no` are accepted, so a typo cannot disable it). |
+| `CALDAV_MCP_CALDAV_VERIFY_SSL=false` | Do not verify the CalDAV server's certificate (default `true`; a typo stops the server, so it cannot disable the check). |
 | `CALDAV_ALLOW_PLAINTEXT=true` | Allow `http://` to a non-loopback CalDAV host. |
 
 ## Logging

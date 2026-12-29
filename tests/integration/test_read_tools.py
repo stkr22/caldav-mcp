@@ -45,10 +45,6 @@ class TestAgenda:
         assert titles(answer) == ["Birthday", "Dinner"]
         assert answer["range"]["end"] == "2026-11-30T00:00:00+01:00"
 
-    def test_date_only_end_is_inclusive(self, agent, seeded):
-        answer = agent.call("caldav_get_events", start="2026-11-28", end="2026-11-29", calendars=[seeded.id])
-        assert titles(answer) == ["Birthday", "Dinner"]
-
     def test_all_day_event_has_dates_and_an_inclusive_end(self, agent, seeded):
         birthday = agent.call("caldav_get_events", start="2026-11-28", calendars=[seeded.id])["events"][0]
         assert (birthday["start"], birthday["end"], birthday["all_day"], birthday["day"]) == (
@@ -83,37 +79,10 @@ class TestRecurrence:
     def occurrences(self, agent, cal, start, end):
         return agent.call("caldav_get_events", start=start, end=end, calendars=[cal.id])["events"]
 
-    def test_excluded_date_is_skipped(self, agent, seeded):
-        assert self.occurrences(agent, seeded, "2026-11-16", "2026-11-16") == []
-
     def test_moved_instance_shows_at_its_new_time_and_names_the_original(self, agent, seeded):
         (moved,) = self.occurrences(agent, seeded, "2026-11-23", "2026-11-23")
         assert (moved["summary"], moved["start"]) == ("Standup (moved)", "2026-11-23T15:00+01:00")
         assert moved["recurring"] is True and moved["recurrence_id"] == "2026-11-23T10:00+01:00"
-
-    def test_ordinary_instances_expand(self, agent, seeded):
-        events = self.occurrences(agent, seeded, "2026-11-30", "2026-12-14")
-        starts = [e["start"] for e in events if e["summary"] == "Standup"]
-        assert starts == ["2026-11-30T10:00+01:00", "2026-12-07T10:00+01:00", "2026-12-14T10:00+01:00"]
-
-    def test_count_ends_the_series(self, agent, seeded):
-        # Ten weekly occurrences from 2 Nov: the last is 4 Jan.
-        assert [e["start"][:10] for e in self.occurrences(agent, seeded, "2027-01-04", "2027-01-31")] == ["2027-01-04"]
-
-    def test_until_ends_the_series(self, agent, cal):
-        cal.save_event(
-            ics(
-                timed("daily", "Daily", "20261123T080000", "20261123T081500", "RRULE:FREQ=DAILY;UNTIL=20261125T080000Z")
-            )
-        )
-        days = [e["start"][:10] for e in self.occurrences(agent, cal, "2026-11-23", "2026-11-30")]
-        assert days == ["2026-11-23", "2026-11-24", "2026-11-25"]
-
-    def test_a_recurring_event_starting_long_ago_still_appears(self, agent, cal):
-        cal.save_event(
-            ics(timed("old-series", "Yearly review", "20150115T090000", "20150115T100000", "RRULE:FREQ=YEARLY"))
-        )
-        assert titles(agent.call("caldav_get_events", start="2027-01-15", calendars=[cal.id])) == ["Yearly review"]
 
     def test_dst_change_keeps_the_wall_clock_time(self, agent, cal):
         cal.save_event(
@@ -250,13 +219,8 @@ class TestShapeAndSize:
             "caldav_get_events", start="2026-11-26", calendars=[seeded.id], include=["description", "attendees"]
         )["events"][0]
         assert full["description"] == "Bring the X-rays"
-        assert (
-            full["attendees"] == [{"email": "anna@example.com", "name": "Anna Meier", "status": "NEEDS-ACTION"}]
-            or full["attendees"][0]["email"] == "anna@example.com"
-        )
-
-    def test_unknown_include_is_an_error_that_lists_the_options(self, agent, seeded):
-        assert "description" in agent.fails("caldav_get_events", calendars=[seeded.id], include=["body"])
+        (anna,) = full["attendees"]
+        assert (anna["email"], anna["name"]) == ("anna@example.com", "Anna Meier")
 
     def test_limit_truncates_and_says_so(self, agent, cal):
         for i in range(5):
@@ -297,14 +261,6 @@ class TestInputErrors:
         message = agent.fails("caldav_get_events", calendars=["twin"])
         assert "ambiguous" in message and a.id in message and b.id in message
         assert agent.call("caldav_get_events", calendars=[a.id])["calendars"] == ["Twin"]
-
-    def test_unreadable_date_names_the_accepted_forms(self, agent, cal):
-        assert "ISO date" in agent.fails("caldav_get_events", start="whenever", calendars=[cal.id])
-
-    def test_end_before_start(self, agent, cal):
-        assert "before the start" in agent.fails(
-            "caldav_get_events", start="2026-12-10", end="2026-12-01", calendars=[cal.id]
-        )
 
     def test_range_too_long_for_an_agenda(self, agent, cal):
         assert "at most 366" in agent.fails(

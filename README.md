@@ -49,8 +49,7 @@ Full parameters, answers and examples: [docs/tools.md](docs/tools.md).
 ```bash
 cp .env.example .env     # fill in CALDAV_URL, CALDAV_USERNAME, CALDAV_PASSWORD, CALDAV_MCP_API_KEY
 uv sync
-set -a; . ./.env; set +a
-uv run caldav-mcp
+uv run caldav-mcp        # reads .env
 ```
 
 Or as a container (`linux/amd64` and `linux/arm64`), built from the `Containerfile`:
@@ -68,7 +67,7 @@ Point an MCP client at `http://host:8080/mcp` with `Authorization: Bearer <CALDA
 | Variable | |
 |---|---|
 | `CALDAV_URL` | The CalDAV calendar home or principal. `https://` unless the host is loopback. |
-| `CALDAV_USERNAME`, `CALDAV_PASSWORD` | The account (most hosts want an app-specific password). Removed from the process environment after startup. |
+| `CALDAV_USERNAME`, `CALDAV_PASSWORD` | The account (most hosts want an app-specific password). |
 | `CALDAV_MCP_API_KEY` | At least 16 characters. **The server refuses to start without it**, unless `CALDAV_MCP_ALLOW_NO_AUTH=true`. |
 
 Everything else is optional: tool allow/deny lists, read-only mode, time zone, week start, default calendar, limits,
@@ -101,7 +100,7 @@ CALDAV_URL=... CALDAV_USERNAME=... CALDAV_PASSWORD=... uv run caldav-mcp-probe
 ```bash
 uv sync --dev
 uv run ruff check . && uv run ruff format --check . && uv run ty check
-uv run pytest tests/unit                     # no network
+uv run pytest tests/unit                     # loopback only
 ```
 
 The integration suite needs a CalDAV server. In the dev container, the `radicale` service in

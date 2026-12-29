@@ -17,12 +17,12 @@ RUN --mount=type=cache,target=/root/.cache \
     uv sync --locked --no-dev --no-install-project
 
 # Then the project itself, installed (not editable) into the same virtualenv.
-COPY caldav_mcp/ caldav_mcp/
+COPY src/ src/
 RUN --mount=type=cache,target=/root/.cache \
     uv sync --locked --no-dev --no-editable
 
 # Runtime stage: Python 3.15.3-slim-trixie
-FROM docker.io/library/python:3.15.3-slim-trixie@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f
+FROM docker.io/library/python:3.15.3-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 
 ENV PYTHONUNBUFFERED=1
 

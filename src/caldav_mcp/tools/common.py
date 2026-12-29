@@ -14,7 +14,7 @@ from mcp.server.mcpserver.tools import Tool
 from mcp.types import CallToolResult, ToolAnnotations
 
 from caldav_mcp.audit import log_operation
-from caldav_mcp.config import MAX_MAX_EVENTS, Config
+from caldav_mcp.config import MAX_MAX_EVENTS, Settings
 from caldav_mcp.engine import Fetched
 from caldav_mcp.errors import ToolInputError, error_message
 from caldav_mcp.events import LIST_INCLUDE_FIELDS
@@ -34,13 +34,13 @@ DESTRUCTIVE = ToolAnnotations(read_only_hint=False, destructive_hint=True, idemp
 class App:
     """Everything a tool needs, built once at startup."""
 
-    config: Config
+    config: Settings
     session: Session
     clock: Callable[[], datetime] = field(default=lambda: datetime.now().astimezone())
 
     def now(self) -> datetime:
         """Return the current time in the server zone."""
-        return self.clock().astimezone(self.config.tz)
+        return self.clock().astimezone(self.config.TZ)
 
 
 class Registry:

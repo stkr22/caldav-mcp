@@ -205,13 +205,11 @@ class TestCalendarChoice:
         assert "Which calendar" in message and cal.id in message
 
     def test_the_configured_default_is_used(self, config, cal, make_calendar):
-        from dataclasses import replace  # noqa: PLC0415
-
         from caldav_mcp.app import create_server  # noqa: PLC0415
         from tests.integration.conftest import NOW, Agent  # noqa: PLC0415
 
         make_calendar()
-        agent = Agent(create_server(replace(config, default_calendar=cal.id), clock=lambda: NOW))
+        agent = Agent(create_server(config.model_copy(update={"CALDAV_DEFAULT_CALENDAR": cal.id}), clock=lambda: NOW))
         assert agent.call("caldav_create_event", summary="x", start="2026-11-27T09:00")["created"] is True
         assert count_events(cal) == 1
 
@@ -378,7 +376,7 @@ class TestRecurringUpdate:
         assert raw(series, "s1") == before
 
     def test_renaming_the_series_keeps_the_moved_and_the_cancelled_occurrence(self, agent, series):
-        """The upstream bug: this used to destroy the exception at 23 Nov."""
+        """Writing back only the first component would destroy the exception at 23 Nov."""
         agent.call("caldav_update_event", uid="s1", scope="series", summary="Daily sync")
         listing = self.listing(agent, series)
         assert "2026-11-23T15:00 Standup (moved)" in listing

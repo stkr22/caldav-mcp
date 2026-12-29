@@ -1,13 +1,13 @@
 {
   "name": "caldav-mcp",
-  // Node 26 matches the Dockerfile base image (engines: node >=24). The image is
-  // set in compose.yml, next to the Radicale container the integration suite uses.
+  // The image is set in compose.yml, next to the Radicale container the integration suite uses.
   "dockerComposeFile": "compose.yml",
   "service": "app",
   "remoteUser": "vscode",
   "workspaceFolder": "/workspaces/caldav-mcp",
   "features": {
-    "ghcr.io/stkr22/devcontainer-features/uv:1.2.1": {},
+    // Must satisfy [tool.uv] required-version in pyproject.toml, or `uv sync` below refuses to run. Bump both together.
+    "ghcr.io/stkr22/devcontainer-features/uv:1.2.1": { "version": "0.14.0" },
     "ghcr.io/stkr22/devcontainer-features/claude-code:4.1.0": {},
 		"ghcr.io/devcontainer-community/devcontainer-features/starship.rs:1": {}
   },
@@ -50,7 +50,7 @@
     "CLAUDE_CODE_OAUTH_TOKEN": "${localEnv:CLAUDE_CODE_OAUTH_TOKEN}"
   },
 	"postCreateCommand": {
-		"uv-sync": "uv sync --all-packages --group dev",
+		"uv-sync": "uv sync --group dev",
 		"uv-prek": "uv tool run prek install"
 	}
 }

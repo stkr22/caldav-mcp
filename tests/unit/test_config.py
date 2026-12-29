@@ -1,182 +1,151 @@
-"""Environment parsing: what starts, what refuses, what is scrubbed."""
+"""The rules we add to the settings: what refuses to start, and what is never shown.
+
+Not here: that pydantic reads integers, booleans, paths and bounds. The declarations say that.
+"""
+
+from pathlib import Path
+from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
-from caldav_mcp.config import ConfigError, load_config
+from caldav_mcp.config import AccountSettings, Settings
 
 KEY = "k" * 20
+VALID = {
+    "CALDAV_URL": "https://dav.example.net/",
+    "CALDAV_USERNAME": "me",
+    "CALDAV_PASSWORD": "secret-pw",
+    "CALDAV_MCP_API_KEY": KEY,
+}
 
 
-def env(**extra: str) -> dict[str, str]:
-    base = {
-        "CALDAV_URL": "https://dav.example.net/",
-        "CALDAV_USERNAME": "me",
-        "CALDAV_PASSWORD": "secret-pw",
-        "CALDAV_MCP_API_KEY": KEY,
-    }
-    base.update(extra)
-    return base
+@pytest.fixture
+def load(monkeypatch):
+    """Load the settings from a valid environment with changes; None removes a variable."""
+
+    def load(cls: type[AccountSettings] = Settings, **changes: str | None) -> Any:
+        for name, value in {**VALID, **changes}.items():
+            if value is None:
+                monkeypatch.delenv(name, raising=False)
+            else:
+                monkeypatch.setenv(name, value)
+        return cls()
+
+    return load
 
 
-def test_minimal_valid_environment():
-    cfg = load_config(env())
-    assert cfg.url == "https://dav.example.net/"
-    assert cfg.verify_ssl is True
-    assert cfg.read_only is False
-    assert cfg.week_start == 0
-    assert cfg.tz_name == "UTC"
-    assert cfg.max_events == 50
-    assert cfg.path == "/mcp"
+@pytest.fixture
+def refused(load):
+    def refused(**changes: str | None) -> str:
+        with pytest.raises(ValidationError) as info:
+            load(**changes)
+        return str(info.value)
+
+    return refused
 
 
-def test_secrets_are_scrubbed_from_the_environment_even_when_start_fails():
-    e = env(CALDAV_URL="ftp://nope")
-    with pytest.raises(ConfigError):
-        load_config(e)
-    assert "CALDAV_PASSWORD" not in e
-    assert "CALDAV_MCP_API_KEY" not in e
-    assert "CALDAV_USERNAME" not in e
+def test_the_safe_choice_is_the_default(load):
+    settings = load()
+    assert settings.CALDAV_MCP_CALDAV_VERIFY_SSL is True
+    assert settings.CALDAV_ALLOW_PLAINTEXT == settings.CALDAV_MCP_TRUST_PROXY == "false"
+    assert settings.TZ.key == "UTC" and settings.first_weekday == 0
 
 
-def test_repr_does_not_leak_secrets():
-    text = repr(load_config(env()))
-    assert "secret-pw" not in text
-    assert KEY not in text
-
-
-@pytest.mark.parametrize("missing", ["CALDAV_URL", "CALDAV_USERNAME", "CALDAV_PASSWORD"])
-def test_missing_caldav_settings_refuse_to_start(missing):
-    e = env()
-    del e[missing]
-    with pytest.raises(ConfigError, match=missing):
-        load_config(e)
+class TestSecrets:
+    def test_neither_the_settings_nor_an_error_show_them(self, load, refused):
+        shown = repr(load(CALDAV_USERNAME="private-user"))
+        assert not [s for s in ("secret-pw", KEY, "private-user") if s in shown]
+        assert "hunter2" not in refused(CALDAV_URL="https://admin:hunter2@host:99999")
+        assert "hunter2" not in refused(CALDAV_URL="https://admin:hunter2@dav.example.net/")
+        assert "hunter2" not in refused(CALDAV_MCP_API_KEY="hunter2")
 
 
 class TestInboundAuth:
-    def test_no_key_refuses_to_start(self):
-        e = env()
-        del e["CALDAV_MCP_API_KEY"]
-        with pytest.raises(ConfigError, match="CALDAV_MCP_ALLOW_NO_AUTH"):
-            load_config(e)
+    def test_no_key_refuses_to_start_and_names_the_way_out(self, refused):
+        assert "CALDAV_MCP_ALLOW_NO_AUTH" in refused(CALDAV_MCP_API_KEY=None)
 
-    def test_opt_out_must_be_spelled_exactly(self):
-        for value in ("1", "yes", "TRUE", "True", " "):
-            e = env(CALDAV_MCP_ALLOW_NO_AUTH=value)
-            del e["CALDAV_MCP_API_KEY"]
-            with pytest.raises(ConfigError):
-                load_config(e)
+    def test_the_explicit_opt_out_starts_without_a_key(self, load):
+        assert load(CALDAV_MCP_API_KEY=None, CALDAV_MCP_ALLOW_NO_AUTH="true").CALDAV_MCP_API_KEY is None
 
-    def test_explicit_opt_out_starts_without_a_key(self):
-        e = env(CALDAV_MCP_ALLOW_NO_AUTH="true")
-        del e["CALDAV_MCP_API_KEY"]
-        cfg = load_config(e)
-        assert cfg.api_key == ""
-        assert cfg.allow_no_auth is True
+    def test_a_short_key_is_refused_also_when_only_spaces_make_it_long(self, refused):
+        assert "CALDAV_MCP_API_KEY" in refused(CALDAV_MCP_API_KEY="short" + " " * 20)
 
-    def test_short_key_is_refused(self):
-        with pytest.raises(ConfigError, match="at least 16"):
-            load_config(env(CALDAV_MCP_API_KEY="short"))
+    def test_the_newline_at_the_end_of_a_mounted_key_is_not_part_of_it(self, load):
+        assert load(CALDAV_MCP_API_KEY=KEY + "\n").CALDAV_MCP_API_KEY.get_secret_value() == KEY
+
+    def test_a_tool_that_never_listens_needs_no_key(self, load):
+        assert load(AccountSettings, CALDAV_MCP_API_KEY=None).CALDAV_USERNAME == "me"
+
+
+@pytest.mark.parametrize("switch", ["CALDAV_MCP_ALLOW_NO_AUTH", "CALDAV_ALLOW_PLAINTEXT", "CALDAV_MCP_TRUST_PROXY"])
+@pytest.mark.parametrize("value", ["1", "yes", "TRUE"])
+def test_a_switch_that_lifts_a_protection_takes_only_the_exact_word(refused, switch, value):
+    assert switch in refused(**{switch: value})
+
+
+@pytest.mark.parametrize("switch", ["CALDAV_MCP_CALDAV_VERIFY_SSL", "CALDAV_MCP_READ_ONLY"])
+def test_a_typo_in_a_protecting_switch_stops_the_server(refused, switch):
+    assert switch in refused(**{switch: "ture"})
 
 
 class TestUrl:
-    @pytest.mark.parametrize(
-        "url",
-        ["ftp://x/", "not a url", "https://u:p@dav.example.net/", "https://dav.example.net/?x=1", "https://h:99999/"],
-    )
-    def test_bad_urls_are_refused(self, url):
-        with pytest.raises(ConfigError):
-            load_config(env(CALDAV_URL=url))
+    @pytest.mark.parametrize("url", ["https://u:p@dav.example.net/", "https://me@dav.example.net/"])
+    def test_credentials_do_not_belong_in_it(self, refused, url):
+        assert "must not contain credentials" in refused(CALDAV_URL=url)
 
-    def test_invalid_url_error_never_echoes_the_value(self):
-        with pytest.raises(ConfigError) as info:
-            load_config(env(CALDAV_URL="https://admin:hunter2@host:99999"))
-        assert "hunter2" not in str(info.value)
+    @pytest.mark.parametrize("url", ["https://dav.example.net/?x=1", "https://dav.example.net/#x"])
+    def test_a_query_or_fragment_is_refused(self, refused, url):
+        assert "query string" in refused(CALDAV_URL=url)
 
-    def test_plain_http_to_remote_host_needs_explicit_opt_in(self):
-        with pytest.raises(ConfigError, match="plain http"):
-            load_config(env(CALDAV_URL="http://dav.example.net/"))
-        assert load_config(env(CALDAV_URL="http://dav.example.net/", CALDAV_ALLOW_PLAINTEXT="true"))
+    def test_plain_http_to_a_remote_host_needs_the_opt_in(self, load, refused):
+        assert "plain http" in refused(CALDAV_URL="http://dav.example.net/")
+        assert load(CALDAV_URL="http://dav.example.net/", CALDAV_ALLOW_PLAINTEXT="true")
 
-    @pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "[::1]"])
-    def test_plain_http_to_loopback_is_fine(self, host):
-        assert load_config(env(CALDAV_URL=f"http://{host}:5232/"))
+    @pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "radicale.localhost", "[::1]"])
+    def test_plain_http_to_this_machine_is_fine(self, load, host):
+        assert load(CALDAV_URL=f"http://{host}:5232/")
 
-    def test_plaintext_opt_in_is_strict(self):
-        with pytest.raises(ConfigError):
-            load_config(env(CALDAV_URL="http://dav.example.net/", CALDAV_ALLOW_PLAINTEXT="yes"))
+    @pytest.mark.parametrize("host", ["localhost.example.net", "192.168.1.2"])
+    def test_a_host_that_only_looks_local_is_remote(self, refused, host):
+        assert "plain http" in refused(CALDAV_URL=f"http://{host}/")
 
 
-class TestTlsVerification:
-    @pytest.mark.parametrize("value", ["false", "0", "no", " FALSE "])
-    def test_only_explicit_false_disables(self, value):
-        assert load_config(env(CALDAV_MCP_CALDAV_VERIFY_SSL=value)).verify_ssl is False
-
-    @pytest.mark.parametrize("value", ["true", "1", "yes", ""])
-    def test_enabled_by_default_and_when_true(self, value):
-        e = env()
-        if value:
-            e["CALDAV_MCP_CALDAV_VERIFY_SSL"] = value
-        assert load_config(e).verify_ssl is True
-
-    @pytest.mark.parametrize("value", ["ture", "off", "disable"])
-    def test_a_typo_never_silently_disables_verification(self, value):
-        with pytest.raises(ConfigError):
-            load_config(env(CALDAV_MCP_CALDAV_VERIFY_SSL=value))
+def test_an_empty_variable_counts_as_not_set(load, refused):
+    optional = [name for name in Settings.model_fields if name not in VALID and not name.endswith("_TOOLS")]
+    assert load(**dict.fromkeys(optional, "")) == load(**dict.fromkeys(optional))
+    assert "CALDAV_MCP_ALLOW_NO_AUTH" in refused(CALDAV_MCP_API_KEY="")
+    assert "CALDAV_PASSWORD" in refused(CALDAV_PASSWORD="")
 
 
-class TestSwitches:
-    @pytest.mark.parametrize("value", ["1", "true", "TRUE", "yes", " Yes "])
-    def test_read_only_is_read_tolerantly(self, value):
-        assert load_config(env(CALDAV_MCP_READ_ONLY=value)).read_only is True
-
-    @pytest.mark.parametrize("value", ["", "0", "false", "no"])
-    def test_read_only_off(self, value):
-        assert load_config(env(CALDAV_MCP_READ_ONLY=value)).read_only is False
-
+class TestTools:
     @pytest.mark.parametrize("name", ["CALDAV_ALLOW_TOOLS", "CALDAV_DENY_TOOLS"])
-    def test_set_but_empty_tool_list_refuses(self, name):
-        with pytest.raises(ConfigError, match="set but empty"):
-            load_config(env(**{name: "  "}))
+    @pytest.mark.parametrize("value", ["", "  "])
+    def test_a_list_that_is_set_but_empty_never_means_every_tool(self, refused, name, value):
+        assert name in refused(**{name: value})
+
+    def test_an_unknown_name_is_reported_with_the_other_settings(self, refused):
+        assert "CALDAV_DENY_TOOLS: unknown tool" in refused(CALDAV_DENY_TOOLS="caldav_delet_event")
 
 
-class TestTimeAndLimits:
-    def test_timezone_and_week_start(self):
-        cfg = load_config(env(TZ="Europe/Berlin", CALDAV_WEEK_START="Sunday"))
-        assert cfg.tz_name == "Europe/Berlin"
-        assert cfg.week_start == 6
-
-    def test_unknown_timezone_refuses_rather_than_shifting_every_day(self):
-        with pytest.raises(ConfigError, match="TZ"):
-            load_config(env(TZ="Mars/Olympus"))
-
-    def test_bad_week_start(self):
-        with pytest.raises(ConfigError, match="CALDAV_WEEK_START"):
-            load_config(env(CALDAV_WEEK_START="someday"))
-
-    @pytest.mark.parametrize("value", ["0", "501", "abc", "1.5"])
-    def test_max_events_bounds(self, value):
-        with pytest.raises(ConfigError, match="CALDAV_MAX_EVENTS"):
-            load_config(env(CALDAV_MAX_EVENTS=value))
-
-    def test_health_path_is_reserved(self):
-        with pytest.raises(ConfigError, match="/health"):
-            load_config(env(CALDAV_MCP_PATH="/health"))
-
-    def test_tls_cert_and_key_come_together(self):
-        with pytest.raises(ConfigError, match="together"):
-            load_config(env(CALDAV_MCP_TLS_CERT="/c.pem"))
+def test_the_week_can_start_on_any_day_in_any_case(load):
+    assert load(CALDAV_WEEK_START="Sunday").first_weekday == 6
 
 
-def test_tools_that_never_listen_need_no_inbound_key():
-    e = env()
-    del e["CALDAV_MCP_API_KEY"]
-    assert load_config(e, serving=False, scrub=False).api_key == ""
-    with pytest.raises(ConfigError, match="CALDAV_MCP_ALLOW_NO_AUTH"):
-        load_config(e, scrub=False)
+@pytest.mark.parametrize("path", ["/health", "/health/", "mcp"])
+def test_the_path_is_absolute_and_not_the_open_probe_route(refused, path):
+    assert "CALDAV_MCP_PATH" in refused(CALDAV_MCP_PATH=path)
 
 
-def test_the_image_does_not_depend_on_a_system_time_zone_database():
-    """Alpine images ship none. Without the tzdata package a named zone fails (the old server fell back to UTC)."""
-    import tzdata  # noqa: F401, PLC0415 - the point is that it is importable
+class TestTlsFiles:
+    @pytest.fixture
+    def pem(self, tmp_path: Path) -> str:
+        (tmp_path / "x.pem").touch()
+        return str(tmp_path / "x.pem")
 
-    assert load_config(env(TZ="Europe/London")).tz_name == "Europe/London"
+    @pytest.mark.parametrize("alone", ["CALDAV_MCP_TLS_CERT", "CALDAV_MCP_TLS_KEY"])
+    def test_certificate_and_key_come_together(self, refused, pem, alone):
+        assert "together" in refused(**{alone: pem})
+
+    def test_a_client_ca_without_tls_is_refused_not_ignored(self, refused, pem):
+        assert "needs built-in TLS" in refused(CALDAV_MCP_TLS_CA_BUNDLE=pem)

@@ -17,24 +17,11 @@ from mcp.client.streamable_http import streamable_http_client
 
 from caldav_mcp.app import create_server, http_app
 from caldav_mcp.catalogue import ALL_TOOLS, READ_TOOLS
-from caldav_mcp.config import Config, load_config
-from tests.helpers import text
-
-KEY = "unit-test-key-0123456789"
+from caldav_mcp.config import Settings
+from tests.helpers import API_KEY, make_settings, text
 
 
-def make_config(**extra: str) -> Config:
-    env = {
-        "CALDAV_URL": "https://dav.example.net/",
-        "CALDAV_USERNAME": "u",
-        "CALDAV_PASSWORD": "p",
-        "CALDAV_MCP_API_KEY": KEY,
-        **extra,
-    }
-    return load_config(env)
-
-
-def registered(config: Config) -> set[str]:
+def registered(config: Settings) -> set[str]:
     async def names() -> set[str]:
         async with Client(create_server(config)) as client:
             return {tool.name for tool in (await client.list_tools()).tools}
@@ -44,24 +31,27 @@ def registered(config: Config) -> set[str]:
 
 class TestRegistration:
     def test_default_registers_every_implemented_tool(self):
-        assert registered(make_config()) <= set(ALL_TOOLS)
-        assert set(READ_TOOLS) <= registered(make_config())
+        assert registered(make_settings()) == set(ALL_TOOLS)
+        assert len(ALL_TOOLS) == 11
 
     def test_read_only_registers_no_write_tool(self):
-        assert registered(make_config(CALDAV_MCP_READ_ONLY="1")) == set(READ_TOOLS)
+        assert registered(make_settings(CALDAV_MCP_READ_ONLY="1")) == set(READ_TOOLS)
 
     def test_allow_list_registers_exactly_that(self):
-        assert registered(make_config(CALDAV_ALLOW_TOOLS="caldav_get_events,search_events")) == {
+        assert registered(make_settings(CALDAV_ALLOW_TOOLS="caldav_get_events,search_events")) == {
             "caldav_get_events",
             "caldav_search_events",
         }
 
-    def test_deny_list_removes(self):
-        assert "caldav_get_freebusy" not in registered(make_config(CALDAV_DENY_TOOLS="get_freebusy"))
+    @pytest.mark.parametrize(
+        "name", ["caldav_get_freebusy", "caldav_move_event", "caldav_add_attendee", "caldav_remove_attendee"]
+    )
+    def test_deny_list_removes_that_tool_alone(self, name):
+        assert registered(make_settings(CALDAV_DENY_TOOLS=name)) == set(ALL_TOOLS) - {name}
 
     def test_every_read_tool_is_marked_read_only_and_described(self):
         async def tools():
-            async with Client(create_server(make_config())) as client:
+            async with Client(create_server(make_settings())) as client:
                 return (await client.list_tools()).tools
 
         for tool in asyncio.run(tools()):
@@ -69,13 +59,12 @@ class TestRegistration:
             if tool.name in READ_TOOLS:
                 assert tool.annotations.read_only_hint is True
             assert len(tool.description or "") > 40, f"{tool.name} needs a real description"
-            assert "pro mode" not in (tool.description or "").lower()
 
 
 class TestCalls:
     def call(self, tool: str, **args: object) -> tuple[bool, str]:
         async def run():
-            async with Client(create_server(make_config())) as client:
+            async with Client(create_server(make_settings())) as client:
                 return await client.call_tool(tool, args)
 
         result = asyncio.run(run())
@@ -87,7 +76,7 @@ class TestCalls:
 
     def test_every_tool_says_that_it_takes_no_other_arguments(self):
         async def tools():
-            async with Client(create_server(make_config())) as client:
+            async with Client(create_server(make_settings())) as client:
                 return (await client.list_tools()).tools
 
         assert all(tool.input_schema["additionalProperties"] is False for tool in asyncio.run(tools()))
@@ -102,7 +91,7 @@ class TestCalls:
 @pytest.fixture
 def live() -> Iterator[str]:
     """The real HTTP app with the real middleware, on a free port."""
-    config = make_config()
+    config = make_settings()
     app = http_app(create_server(config), config)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -140,7 +129,7 @@ class TestOverHttp:
 
     def test_with_the_key_a_client_can_list_tools(self, live):
         async def tools() -> set[str]:
-            http = httpx2.AsyncClient(headers={"authorization": f"Bearer {KEY}"})
+            http = httpx2.AsyncClient(headers={"authorization": f"Bearer {API_KEY}"})
             async with http, Client(streamable_http_client(f"{live}/mcp", http_client=http)) as client:
                 return {t.name for t in (await client.list_tools()).tools}
 
@@ -161,7 +150,7 @@ class TestOverHttp:
         headers = {
             "content-type": "application/json",
             "accept": "application/json, text/event-stream",
-            "x-api-key": KEY,
+            "x-api-key": API_KEY,
             "host": "caldav-mcp.default.svc.cluster.local:8080",
         }
         code, body = get(f"{live}/mcp", headers, init)

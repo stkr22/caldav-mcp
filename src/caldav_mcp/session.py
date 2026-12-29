@@ -22,13 +22,35 @@ from dataclasses import dataclass
 from typing import Any
 
 from caldav.davclient import DAVClient
+from lxml import etree  # ty: ignore[missing-module-member]  # lxml ships no type information
 
-from caldav_mcp.config import Config
-from caldav_mcp.errors import CalendarNotFoundError, ToolInputError
+from caldav_mcp.config import Settings
+from caldav_mcp.errors import CalendarNotFoundError, NotCalDAVError, ToolInputError
 from caldav_mcp.filters import fold
 from caldav_mcp.sanitize import quoted, sanitize_short_text
 
 CALENDAR_CACHE_SECONDS = 300
+_MULTISTATUS = "{DAV:}multistatus"
+_FIRST_ERROR_STATUS = 400
+
+
+class CheckedClient(DAVClient):
+    """A client that refuses a query's answer when it is not CalDAV.
+
+    The library reads a login page as an answer with no results, which would reach the agent as an empty calendar.
+    """
+
+    def request(self, url: str, method: str = "GET", *args: Any, **kwargs: Any) -> Any:
+        """Send a request; a successful PROPFIND or REPORT must come back as a multistatus document."""
+        try:
+            response = super().request(url, method, *args, **kwargs)
+        except etree.XMLSyntaxError:
+            raise NotCalDAVError(207) from None
+        if method in ("PROPFIND", "REPORT") and response.status < _FIRST_ERROR_STATUS:
+            tree = response.tree
+            if tree is None or next(tree.iter(_MULTISTATUS), None) is None:
+                raise NotCalDAVError(response.status)
+        return response
 
 
 @dataclass(frozen=True)
@@ -54,7 +76,7 @@ def _supports_events(components: list[str] | None) -> bool:
 class Session:
     """Owns the client, the lock and the calendar cache."""
 
-    def __init__(self, config: Config, client: DAVClient | None = None) -> None:
+    def __init__(self, config: Settings, client: DAVClient | None = None) -> None:
         """Create the session; the connection is opened on first use (or injected for tests)."""
         self._config = config
         self._client = client
@@ -71,12 +93,12 @@ class Session:
     def _connection(self) -> DAVClient:
         if self._client is None:
             cfg = self._config
-            self._client = DAVClient(
-                url=cfg.url,
-                username=cfg.username,
-                password=cfg.password,
-                timeout=cfg.timeout,
-                ssl_verify_cert=cfg.verify_ssl,
+            self._client = CheckedClient(
+                url=str(cfg.CALDAV_URL),
+                username=cfg.CALDAV_USERNAME,
+                password=cfg.CALDAV_PASSWORD.get_secret_value(),
+                timeout=cfg.CALDAV_TIMEOUT_SECONDS,
+                ssl_verify_cert=cfg.CALDAV_MCP_CALDAV_VERIFY_SSL,
                 enable_rfc6764=False,  # the URL is configured; never go looking for another server
             )
         return self._client
@@ -148,9 +170,9 @@ class Session:
             )
         return named[0] if named else None
 
-    def for_write(self, requested: str, default: str) -> CalendarInfo:
+    def for_write(self, requested: str | None, default: str | None) -> CalendarInfo:
         """Choose the calendar a new event goes to: the one asked for, the configured default, or the only one."""
-        wanted = requested.strip() or default.strip()
+        wanted = (requested or "").strip() or default
         if wanted:
             return self.resolve([wanted])[0]
         available = self.calendars()
