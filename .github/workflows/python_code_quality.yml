@@ -72,7 +72,7 @@ jobs:
         run: uv sync --locked --dev
 
       - name: Pytest (unit)
-        run: uv run pytest tests/unit --cov=caldav_mcp --cov-report=xml --cov-report=term
+        run: uv run pytest tests/unit --cov=caldav_mcp --cov-report= --cov-fail-under=0
 
       # The integration suite talks to a real CalDAV server. CALDAV_REQUIRE_INTEGRATION makes an unreachable
       # server a failure instead of a skip, so this step can never pass by quietly testing nothing.
@@ -89,7 +89,8 @@ jobs:
       - name: Pytest (integration)
         env:
           CALDAV_REQUIRE_INTEGRATION: "1"
-        run: uv run pytest tests/integration
+        # The coverage minimum (pyproject.toml) counts both suites together.
+        run: uv run pytest tests/integration --cov=caldav_mcp --cov-append --cov-report=xml --cov-report=term
 
   audit:
     runs-on: ubuntu-latest
