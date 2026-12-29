@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/stkr22/caldav-mcp/compare/v0.6.0...v0.6.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* no lost events or false empty calendars when the server fails; pydantic-settings, src layout, patch-only pins ([#13](https://github.com/stkr22/caldav-mcp/issues/13)) ([4be05f3](https://github.com/stkr22/caldav-mcp/commit/4be05f39ea2b414fe24c99f9a8001d568ecf97c1))
+
 ## [0.6.0](https://github.com/stkr22/caldav-mcp/compare/v0.5.0...v0.6.0) (2026-12-28)
 
 
