@@ -18,7 +18,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from caldav_mcp.catalogue import ALL_TOOLS, ESSENTIAL_TOOLS, PREFIX, READ_TOOLS, WRITE_TOOLS
-from caldav_mcp.config import ConfigError
 from caldav_mcp.sanitize import quoted
 
 
@@ -43,21 +42,21 @@ def parse_tool_list(raw: str, variable: str) -> frozenset[str]:
         return frozenset(ESSENTIAL_TOOLS)
     if "*" in value:
         if "," in value or not value.endswith("*") or value.count("*") != 1:
-            raise ConfigError(
+            raise ValueError(
                 f"{variable}: a pattern must be a single prefix ending in one '*' (for example caldav_get_*), "
                 f"not combined with other entries - got {quoted(value, 60)!r}."
             )
         prefix = value[:-1].strip().lower()
         matched = frozenset(name for name in ALL_TOOLS if name.startswith((prefix, PREFIX + prefix)))
         if not matched:
-            raise ConfigError(f"{variable}: pattern {quoted(value, 60)!r} matches no tool.")
+            raise ValueError(f"{variable}: pattern {quoted(value, 60)!r} matches no tool.")
         return matched
     entries = [_canonical(part) for part in value.split(",")]
     if any(entry == PREFIX for entry in entries):
-        raise ConfigError(f"{variable} contains an empty entry.")
+        raise ValueError(f"{variable} contains an empty entry.")
     unknown = [entry for entry in entries if entry not in ALL_TOOLS]
     if unknown:
-        raise ConfigError(
+        raise ValueError(
             f"{variable}: unknown tool(s) {', '.join(quoted(u, 60) for u in unknown)}. "
             f"Known tools: {', '.join(ALL_TOOLS)}."
         )
@@ -74,5 +73,5 @@ def build_tool_filter(allow: str | None, deny: str | None, *, read_only: bool) -
         suppressed = tuple(name for name in WRITE_TOOLS if name in chosen and allow is not None)
         chosen = chosen & frozenset(READ_TOOLS)
     if not chosen:
-        raise ConfigError("no tools are left after CALDAV_ALLOW_TOOLS, CALDAV_DENY_TOOLS and read-only mode.")
+        raise ValueError("no tools are left after CALDAV_ALLOW_TOOLS, CALDAV_DENY_TOOLS and read-only mode.")
     return ToolFilter(enabled=chosen, suppressed_by_read_only=suppressed)

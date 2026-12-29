@@ -73,7 +73,7 @@ End = Annotated[
 def _ordered(views: list[EventView], app: App, order: str) -> list[EventView]:
     if order not in ("asc", "desc"):
         raise ToolInputError("order must be 'asc' (earliest first) or 'desc' (latest first).")
-    return sorted(views, key=lambda v: sort_key(v, app.config.tz), reverse=order == "desc")
+    return sorted(views, key=lambda v: sort_key(v, app.config.TZ), reverse=order == "desc")
 
 
 def _events_payload(
@@ -94,7 +94,7 @@ def _events_payload(
         "calendars": fetched.calendars,
         "total": len(ordered),
         "count": len(shown),
-        "events": [shape(v, app.config.tz, include) for v in shown],
+        "events": [shape(v, app.config.TZ, include) for v in shown],
         "search": {"path": fetched.path},
     }
     notes = fetch_notes(fetched, total=len(ordered), returned=len(shown), filtered=filtered)
@@ -155,11 +155,9 @@ def register(registry: Registry, app: App, enabled: frozenset[str]) -> None:
                 {
                     "now": now.isoformat(timespec="minutes"),
                     "today": f"{now:%A %Y-%m-%d}",
-                    "tz": cfg.tz_name,
-                    "week_starts_on": ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")[
-                        cfg.week_start
-                    ],
-                    "default_calendar": cfg.default_calendar or None,
+                    "tz": cfg.TZ.key,
+                    "week_starts_on": cfg.CALDAV_WEEK_START,
+                    "default_calendar": cfg.CALDAV_DEFAULT_CALENDAR,
                     "calendars": [{"id": c.id, "name": c.label()} for c in calendars],
                 }
             )
@@ -187,18 +185,18 @@ def register(registry: Registry, app: App, enabled: frozenset[str]) -> None:
                 start,
                 end,
                 now=app.now(),
-                tz=cfg.tz,
-                tz_name=cfg.tz_name,
-                week_start=cfg.week_start,
+                tz=cfg.TZ,
+                tz_name=cfg.TZ.key,
+                week_start=cfg.first_weekday,
                 max_days=AGENDA_MAX_DAYS,
             )
             chosen = app.session.resolve(calendars)
-            fetched = fetch_events(app.session, chosen, rng, None, cfg.tz)
+            fetched = fetch_events(app.session, chosen, rng, None, cfg.TZ)
             payload = _events_payload(
                 app,
                 fetched,
                 rng.describe(),
-                parse_limit(limit, cfg.max_events),
+                parse_limit(limit, cfg.CALDAV_MAX_EVENTS),
                 parse_include(include),
                 order,
                 filtered=False,
@@ -258,20 +256,20 @@ def register(registry: Registry, app: App, enabled: frozenset[str]) -> None:
                 start,
                 end,
                 now=app.now(),
-                tz=cfg.tz,
-                tz_name=cfg.tz_name,
-                week_start=cfg.week_start,
+                tz=cfg.TZ,
+                tz_name=cfg.TZ.key,
+                week_start=cfg.first_weekday,
                 default_start="now",
                 default_span=timedelta(days=SEARCH_DEFAULT_DAYS),
                 max_days=SEARCH_MAX_DAYS,
             )
             chosen = app.session.resolve(calendars)
-            fetched = fetch_events(app.session, chosen, rng, node, cfg.tz)
+            fetched = fetch_events(app.session, chosen, rng, node, cfg.TZ)
             payload = _events_payload(
                 app,
                 fetched,
                 rng.describe(),
-                parse_limit(limit, cfg.max_events),
+                parse_limit(limit, cfg.CALDAV_MAX_EVENTS),
                 parse_include(include),
                 order,
                 filtered=node is not None,
@@ -308,8 +306,8 @@ def register(registry: Registry, app: App, enabled: frozenset[str]) -> None:
             """
             uid = check_uid(uid)
             info, resource = find_by_uid(app.session, app.session.resolve([calendar] if calendar else None), uid)
-            data, view = _event_detail(info, resource, cfg.tz, app.now())
-            return fenced_untrusted_result(data, _fence_text(view, cfg.tz), flags_for(view))
+            data, view = _event_detail(info, resource, cfg.TZ, app.now())
+            return fenced_untrusted_result(data, _fence_text(view, cfg.TZ), flags_for(view))
 
     if "caldav_get_freebusy" in enabled:
 
@@ -335,13 +333,13 @@ def register(registry: Registry, app: App, enabled: frozenset[str]) -> None:
                 start,
                 end,
                 now=app.now(),
-                tz=cfg.tz,
-                tz_name=cfg.tz_name,
-                week_start=cfg.week_start,
+                tz=cfg.TZ,
+                tz_name=cfg.TZ.key,
+                week_start=cfg.first_weekday,
                 default_span=timedelta(hours=1),
                 max_days=FREEBUSY_MAX_DAYS,
             )
-            fetched = fetch_events(app.session, app.session.resolve(calendars), rng, None, cfg.tz)
+            fetched = fetch_events(app.session, app.session.resolve(calendars), rng, None, cfg.TZ)
             return untrusted_result(_freebusy_payload(app, fetched, rng, min_free_minutes))
 
 
@@ -401,7 +399,7 @@ def _free_gaps(
 
 
 def _freebusy_payload(app: App, fetched: Fetched, rng: Any, min_free_minutes: int) -> dict[str, Any]:
-    tz = app.config.tz
+    tz = app.config.TZ
     lo, hi = rng.start.astimezone(UTC), rng.end.astimezone(UTC)
     blocks, all_day = _merge_blocks(fetched.views, tz, lo, hi)
     payload: dict[str, Any] = {

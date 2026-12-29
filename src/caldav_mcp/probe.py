@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 from dataclasses import dataclass, field
@@ -30,8 +29,9 @@ from typing import Any
 
 from caldav.davclient import DAVClient
 from lxml import etree  # ty: ignore[missing-module-member]  # lxml ships no type information
+from pydantic import ValidationError
 
-from caldav_mcp.config import Config, ConfigError, load_config
+from caldav_mcp.config import AccountSettings
 from caldav_mcp.sanitize import quoted
 
 DAV = "{DAV:}"
@@ -126,19 +126,19 @@ def _count(response: Any) -> tuple[int, bool]:
     return len(responses), bool(responses) and len(with_etag) == len(responses)
 
 
-def run(config: Config, client: DAVClient | None = None) -> Report:
+def run(config: AccountSettings, client: DAVClient | None = None) -> Report:
     """Probe the server in *config* and return the facts."""
     report = Report()
     client = client or DAVClient(
-        url=config.url,
-        username=config.username,
-        password=config.password,
-        timeout=config.timeout,
-        ssl_verify_cert=config.verify_ssl,
+        url=str(config.CALDAV_URL),
+        username=config.CALDAV_USERNAME,
+        password=config.CALDAV_PASSWORD.get_secret_value(),
+        timeout=config.CALDAV_TIMEOUT_SECONDS,
+        ssl_verify_cert=config.CALDAV_MCP_CALDAV_VERIFY_SSL,
         enable_rfc6764=False,
     )
-    report.set("tls", config.url.lower().startswith("https://"))
-    report.set("tls_verification", config.verify_ssl)
+    report.set("tls", config.CALDAV_URL.scheme == "https")
+    report.set("tls_verification", config.CALDAV_MCP_CALDAV_VERIFY_SSL)
     try:
         principal = client.principal()
         calendars = principal.calendars()
@@ -150,7 +150,7 @@ def run(config: Config, client: DAVClient | None = None) -> Report:
         return report
     report.set("calendars", len(calendars))
     report.set("calendars_with_events", _eventful(calendars))
-    _options(report, client, str(calendars[0].url) if calendars else config.url)
+    _options(report, client, str(calendars[0].url) if calendars else str(config.CALDAV_URL))
     if not calendars:
         report.problems.append("the account has no calendars, so queries could not be probed")
         return report
@@ -293,8 +293,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="print the facts as one JSON object")
     args = parser.parse_args(argv)
     try:
-        config = load_config(os.environ, serving=False)
-    except ConfigError as exc:
+        config = AccountSettings.load()
+    except ValidationError as exc:
         sys.stderr.write(f"caldav-mcp-probe: {exc}\n")
         return 2
     report = run(config)

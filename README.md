@@ -49,8 +49,7 @@ Full parameters, answers and examples: [docs/tools.md](docs/tools.md).
 ```bash
 cp .env.example .env     # fill in CALDAV_URL, CALDAV_USERNAME, CALDAV_PASSWORD, CALDAV_MCP_API_KEY
 uv sync
-set -a; . ./.env; set +a
-uv run caldav-mcp
+uv run caldav-mcp        # reads .env
 ```
 
 Or as a container (`linux/amd64` and `linux/arm64`), built from the `Containerfile`:

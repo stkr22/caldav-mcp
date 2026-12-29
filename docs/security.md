@@ -14,8 +14,10 @@ the TCP peer. `X-Forwarded-For` is ignored unless `CALDAV_MCP_TRUST_PROXY=true`,
 With `CALDAV_MCP_TLS_CA_BUNDLE` the built-in TLS also requires a client certificate signed by that CA; a caller without
 one does not get past the handshake.
 
-The key is never logged. Neither are credentials: the password, username and key are removed from the environment
-after startup, and `Config.__repr__` omits them.
+The key is never logged. Neither are credentials: the settings hold them as pydantic secrets, which print as `***`,
+and validation errors leave out the rejected value. The password, username and key are removed from the environment
+after startup, so child processes do not inherit them. That does not hide them from someone who can already read the
+process: `/proc/<pid>/environ` keeps showing what the process was started with.
 
 ## What the agent can do
 

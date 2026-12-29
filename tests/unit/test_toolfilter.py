@@ -3,7 +3,6 @@
 import pytest
 
 from caldav_mcp.catalogue import ALL_TOOLS, ESSENTIAL_TOOLS, READ_TOOLS, WRITE_TOOLS
-from caldav_mcp.config import ConfigError
 from caldav_mcp.toolfilter import build_tool_filter
 
 
@@ -49,33 +48,33 @@ def test_deny_accepts_the_same_three_forms():
 
 @pytest.mark.parametrize("value", ["caldav_get_event", "nonsense", "caldav_get_events,typo"])
 def test_unknown_names_fail_at_startup(value):
-    with pytest.raises(ConfigError, match="unknown tool"):
+    with pytest.raises(ValueError, match="unknown tool"):
         enabled(value)
 
 
 def test_a_typo_in_deny_is_fatal_too():
-    with pytest.raises(ConfigError, match="CALDAV_DENY_TOOLS"):
+    with pytest.raises(ValueError, match="CALDAV_DENY_TOOLS"):
         enabled(deny="caldav_delet_event")
 
 
 @pytest.mark.parametrize("value", ["caldav_*_events", "caldav_get_*,caldav_x", "**", "get_*,essential"])
 def test_malformed_patterns_are_refused(value):
-    with pytest.raises(ConfigError):
+    with pytest.raises(ValueError):
         enabled(value)
 
 
 def test_pattern_matching_nothing_is_refused():
-    with pytest.raises(ConfigError, match="matches no tool"):
+    with pytest.raises(ValueError, match="matches no tool"):
         enabled("zzz*")
 
 
 def test_empty_entry_is_refused():
-    with pytest.raises(ConfigError):
+    with pytest.raises(ValueError):
         enabled("caldav_get_events,,")
 
 
 def test_everything_denied_is_refused():
-    with pytest.raises(ConfigError, match="no tools are left"):
+    with pytest.raises(ValueError, match="no tools are left"):
         enabled(deny="*")
 
 
@@ -89,7 +88,7 @@ class TestReadOnly:
         assert result.suppressed_by_read_only == ("caldav_delete_event",)
 
     def test_naming_only_write_tools_in_read_only_mode_is_refused(self):
-        with pytest.raises(ConfigError, match="no tools are left"):
+        with pytest.raises(ValueError, match="no tools are left"):
             enabled("caldav_delete_event", read_only=True)
 
     def test_write_tools_are_known_names_even_in_read_only_mode(self):

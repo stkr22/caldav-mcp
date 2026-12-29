@@ -21,9 +21,8 @@ import json
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from caldav_mcp.audit import log_auth_failure
+from caldav_mcp.config import HEALTH_PATH
 from caldav_mcp.ratelimit import RateLimiter
-
-HEALTH_PATH = "/health"
 
 
 def _digest(value: str) -> bytes:

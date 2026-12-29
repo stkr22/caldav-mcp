@@ -16,7 +16,7 @@ import trustme
 import uvicorn
 
 from caldav_mcp.app import create_server, http_app, tls_options
-from caldav_mcp.config import load_config
+from tests.helpers import make_settings
 
 
 @pytest.fixture(scope="module")
@@ -34,17 +34,7 @@ def serve(ca: trustme.CA, tmp_path: Path) -> Iterator[Callable[..., str]]:
         cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
         own.cert_chain_pems[0].write_to_path(cert)
         own.private_key_pem.write_to_path(key)
-        config = load_config(
-            {
-                "CALDAV_URL": "https://dav.example.net/",
-                "CALDAV_USERNAME": "u",
-                "CALDAV_PASSWORD": "p",
-                "CALDAV_MCP_API_KEY": "unit-test-key-0123456789",
-                "CALDAV_MCP_TLS_CERT": str(cert),
-                "CALDAV_MCP_TLS_KEY": str(key),
-                **extra,
-            }
-        )
+        config = make_settings(CALDAV_MCP_TLS_CERT=cert, CALDAV_MCP_TLS_KEY=key, **extra)
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]

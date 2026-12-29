@@ -23,7 +23,8 @@ from caldav.davclient import DAVClient
 from mcp import Client
 
 from caldav_mcp.app import create_server
-from caldav_mcp.config import Config, load_config
+from caldav_mcp.config import Settings
+from tests.helpers import make_settings
 
 BASE = os.environ.get("CALDAV_TEST_URL", "http://127.0.0.1:5232").rstrip("/")
 USER = os.environ.get("CALDAV_TEST_USER", "testuser")
@@ -52,17 +53,15 @@ def dav() -> Iterator[DAVClient]:
 
 
 @pytest.fixture
-def config() -> Config:
-    env = {
-        "CALDAV_URL": f"{BASE}/{USER}/",
-        "CALDAV_USERNAME": USER,
-        "CALDAV_PASSWORD": PASSWORD,
-        "CALDAV_MCP_API_KEY": "integration-test-key-0123456789",
+def config() -> Settings:
+    return make_settings(
+        CALDAV_URL=f"{BASE}/{USER}/",
+        CALDAV_USERNAME=USER,
+        CALDAV_PASSWORD=PASSWORD,
         # The dev container reaches Radicale by service name over plain http; loopback is exempt, that is not.
-        "CALDAV_ALLOW_PLAINTEXT": "true",
-        "TZ": "Europe/Berlin",
-    }
-    return load_config(env)
+        CALDAV_ALLOW_PLAINTEXT="true",
+        TZ="Europe/Berlin",
+    )
 
 
 @pytest.fixture
@@ -86,7 +85,7 @@ def cal(make_calendar: Callable[..., Any]) -> Any:
 
 
 @pytest.fixture
-def server(config: Config, dav: DAVClient, cal: Any):
+def server(config: Settings, dav: DAVClient, cal: Any):
     """The MCP server with the clock fixed at NOW; depends on `cal` so a calendar exists."""
     return create_server(config, clock=lambda: NOW)
 

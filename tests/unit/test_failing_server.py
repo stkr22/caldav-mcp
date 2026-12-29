@@ -15,8 +15,7 @@ import pytest
 from mcp import Client
 
 from caldav_mcp.app import create_server
-from caldav_mcp.config import load_config
-from tests.helpers import text
+from tests.helpers import make_settings, text
 
 PASSWORD = "stub-password-hunter2"
 LOGIN_PAGE = b"<html><body>Please log in</body></html>"
@@ -91,14 +90,11 @@ def stub() -> Iterator[Callable[..., int]]:
 
 
 def ask(port: int, tool: str = "caldav_get_events", **args: object) -> tuple[bool, str]:
-    config = load_config(
-        {
-            "CALDAV_URL": f"http://127.0.0.1:{port}/",
-            "CALDAV_USERNAME": "stub-user",
-            "CALDAV_PASSWORD": PASSWORD,
-            "CALDAV_MCP_API_KEY": "unit-test-key-0123456789",
-            "CALDAV_TIMEOUT_SECONDS": "1",
-        }
+    config = make_settings(
+        CALDAV_URL=f"http://127.0.0.1:{port}/",
+        CALDAV_USERNAME="stub-user",
+        CALDAV_PASSWORD=PASSWORD,
+        CALDAV_TIMEOUT_SECONDS=1,
     )
 
     async def run():

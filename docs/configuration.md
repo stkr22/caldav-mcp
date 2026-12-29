@@ -1,8 +1,10 @@
 # Configuration
 
-All configuration is environment variables, read once at startup and validated. A bad value stops the server with a
-message naming the variable; nothing falls back silently. The CalDAV password, username and API key are removed from
-the process environment as soon as they are read.
+All configuration is environment variables, read once at startup and validated with pydantic-settings
+(`src/caldav_mcp/config.py`). For local use a `.env` file in the working directory is read too; a real variable wins over
+it. A bad value stops the server with a message naming the variable, never the value of a secret. A variable that is
+set but empty is a bad value as well: leave it out to get the default. The CalDAV password, username and API key are
+removed from the environment as soon as they are read, so child processes do not inherit them.
 
 ## Required
 
@@ -18,7 +20,7 @@ the process environment as soon as they are read.
 |---|---|---|
 | `CALDAV_ALLOW_TOOLS` | all | Exactly one of: comma-separated names; one prefix ending in `*`; the keyword `essential`. |
 | `CALDAV_DENY_TOOLS` | none | Same forms; subtracted from the allow list. |
-| `CALDAV_MCP_READ_ONLY` | `false` | `1`, `true` or `yes` (any case) hides every write tool. Applied last; it always wins. |
+| `CALDAV_MCP_READ_ONLY` | `false` | `true` (or `1`, `yes`, `on`) hides every write tool; an unrecognised value stops the server. Applied last; it always wins. |
 
 Names may be written with or without the `caldav_` prefix. An unknown name, a pattern that matches nothing, a
 mixed form (`caldav_get_*,caldav_x`) or a set-but-empty variable stops the server: a typo in a *deny* list would
@@ -56,12 +58,12 @@ The eleven tools: `caldav_list_calendars`, `caldav_get_events`, `caldav_search_e
 
 ## Settings that lower protection
 
-Read strictly: only the exact spelling has effect, and an unrecognised value stops the server.
+An unrecognised value stops the server. Those shown with `=true` take exactly `true` or `false`, nothing else.
 
 | Variable | |
 |---|---|
 | `CALDAV_MCP_ALLOW_NO_AUTH=true` | Run without an API key. Logs a warning at startup. |
-| `CALDAV_MCP_CALDAV_VERIFY_SSL=false` | Do not verify the CalDAV server's certificate (default `true`; only `true`/`false`/`1`/`0`/`yes`/`no` are accepted, so a typo cannot disable it). |
+| `CALDAV_MCP_CALDAV_VERIFY_SSL=false` | Do not verify the CalDAV server's certificate (default `true`; a typo stops the server, so it cannot disable the check). |
 | `CALDAV_ALLOW_PLAINTEXT=true` | Allow `http://` to a non-loopback CalDAV host. |
 
 ## Logging

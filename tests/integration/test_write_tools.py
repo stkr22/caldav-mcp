@@ -205,13 +205,11 @@ class TestCalendarChoice:
         assert "Which calendar" in message and cal.id in message
 
     def test_the_configured_default_is_used(self, config, cal, make_calendar):
-        from dataclasses import replace  # noqa: PLC0415
-
         from caldav_mcp.app import create_server  # noqa: PLC0415
         from tests.integration.conftest import NOW, Agent  # noqa: PLC0415
 
         make_calendar()
-        agent = Agent(create_server(replace(config, default_calendar=cal.id), clock=lambda: NOW))
+        agent = Agent(create_server(config.model_copy(update={"CALDAV_DEFAULT_CALENDAR": cal.id}), clock=lambda: NOW))
         assert agent.call("caldav_create_event", summary="x", start="2026-11-27T09:00")["created"] is True
         assert count_events(cal) == 1
 

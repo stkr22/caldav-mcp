@@ -30,13 +30,16 @@ Read: `caldav_list_calendars`, `caldav_get_events`, `caldav_search_events`, `cal
 
 ## Configuration
 
-Environment only; see `docs/configuration.md` and `.env.example`. Required: `CALDAV_URL`, `CALDAV_USERNAME`,
+Environment variables (or `.env` locally), read by pydantic-settings in `config.py`; see `docs/configuration.md` and `.env.example`. Required: `CALDAV_URL`, `CALDAV_USERNAME`,
 `CALDAV_PASSWORD`, `CALDAV_MCP_API_KEY` (>= 16 chars, unless `CALDAV_MCP_ALLOW_NO_AUTH=true`). Tool control:
 `CALDAV_ALLOW_TOOLS`, `CALDAV_DENY_TOOLS`, `CALDAV_MCP_READ_ONLY`.
 
 ## Rules for changes
 
 - Validate everything written in `inputs.py`; sanitise everything third-party that goes out via `sanitize.py`.
+- Settings: a field is named after its variable. Use what pydantic offers (types, bounds, `Secret`) before writing a
+  validator, and do not test pydantic itself. `env_ignore_empty` stays off: an empty tool list must never mean "all".
+- Tests cover our rules and the contracts we rely on, not the behaviour of libraries or of Radicale.
 - Never log or print the API key, credentials, event content or calendar names (the probe included).
 - Do not weaken: key required at startup, key checked before any MCP method, TLS verification default, read-only
   hiding write tools, strict parsing of switches that lower protection.

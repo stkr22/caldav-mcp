@@ -3,7 +3,7 @@
 ```
 src/caldav_mcp/
   app.py          assemble the MCP server, the HTTP app with the key check, /health; main()
-  config.py       environment -> immutable Config (strict/tolerant parsing, scrubs secrets)
+  config.py       Settings (pydantic-settings): one field per variable, plus the rules between them
   catalogue.py    the 11 tool names, declared; READ / WRITE / ESSENTIAL sets
   toolfilter.py   CALDAV_ALLOW_TOOLS / CALDAV_DENY_TOOLS / read-only -> enabled set
   httpauth.py     ASGI API-key middleware; ratelimit.py sliding-window limiter
