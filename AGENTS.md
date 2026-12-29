@@ -38,7 +38,8 @@ Environment variables (or `.env` locally), read by pydantic-settings in `config.
 
 - Validate everything written in `inputs.py`; sanitise everything third-party that goes out via `sanitize.py`.
 - Settings: a field is named after its variable. Use what pydantic offers (types, bounds, `Secret`) before writing a
-  validator, and do not test pydantic itself. `env_ignore_empty` stays off: an empty tool list must never mean "all".
+  validator, and do not test pydantic itself. An empty variable means its default, but an empty tool list must
+  never mean "all".
 - Tests cover our rules and the contracts we rely on, not the behaviour of libraries or of Radicale.
 - Never log or print the API key, credentials, event content or calendar names (the probe included).
 - Do not weaken: key required at startup, key checked before any MCP method, TLS verification default, read-only

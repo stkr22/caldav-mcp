@@ -3,8 +3,7 @@
 All configuration is environment variables, read once at startup and validated with pydantic-settings
 (`src/caldav_mcp/config.py`). For local use a `.env` file in the working directory is read too; a real variable wins over
 it. A bad value stops the server with a message naming the variable, never the value of a secret. A variable that is
-set but empty is a bad value as well: leave it out to get the default. The CalDAV password, username and API key are
-removed from the environment as soon as they are read, so child processes do not inherit them.
+set but empty counts as not set, except for `CALDAV_ALLOW_TOOLS` and `CALDAV_DENY_TOOLS`, where it stops the server.
 
 ## Required
 

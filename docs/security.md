@@ -15,9 +15,8 @@ With `CALDAV_MCP_TLS_CA_BUNDLE` the built-in TLS also requires a client certific
 one does not get past the handshake.
 
 The key is never logged. Neither are credentials: the settings hold them as pydantic secrets, which print as `***`,
-and validation errors leave out the rejected value. The password, username and key are removed from the environment
-after startup, so child processes do not inherit them. That does not hide them from someone who can already read the
-process: `/proc/<pid>/environ` keeps showing what the process was started with.
+and validation errors leave out the rejected value. They do stay in the environment of the process, readable by anyone who can
+inspect it (`/proc/<pid>/environ`).
 
 ## What the agent can do
 

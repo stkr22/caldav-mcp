@@ -3,7 +3,6 @@
 Not here: that pydantic reads integers, booleans, paths and bounds. The declarations say that.
 """
 
-import os
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +30,7 @@ def load(monkeypatch):
                 monkeypatch.delenv(name, raising=False)
             else:
                 monkeypatch.setenv(name, value)
-        return cls.load()
+        return cls()
 
     return load
 
@@ -54,10 +53,6 @@ def test_the_safe_choice_is_the_default(load):
 
 
 class TestSecrets:
-    def test_child_processes_do_not_inherit_them_even_when_start_fails(self, refused):
-        refused(CALDAV_URL="ftp://nope")
-        assert not {"CALDAV_USERNAME", "CALDAV_PASSWORD", "CALDAV_MCP_API_KEY"} & set(os.environ)
-
     def test_neither_the_settings_nor_an_error_show_them(self, load, refused):
         shown = repr(load(CALDAV_USERNAME="private-user"))
         assert not [s for s in ("secret-pw", KEY, "private-user") if s in shown]
@@ -84,7 +79,7 @@ class TestInboundAuth:
 
 
 @pytest.mark.parametrize("switch", ["CALDAV_MCP_ALLOW_NO_AUTH", "CALDAV_ALLOW_PLAINTEXT", "CALDAV_MCP_TRUST_PROXY"])
-@pytest.mark.parametrize("value", ["1", "yes", "TRUE", ""])
+@pytest.mark.parametrize("value", ["1", "yes", "TRUE"])
 def test_a_switch_that_lifts_a_protection_takes_only_the_exact_word(refused, switch, value):
     assert switch in refused(**{switch: value})
 
@@ -116,10 +111,18 @@ class TestUrl:
         assert "plain http" in refused(CALDAV_URL=f"http://{host}/")
 
 
+def test_an_empty_variable_counts_as_not_set(load, refused):
+    optional = [name for name in Settings.model_fields if name not in VALID and not name.endswith("_TOOLS")]
+    assert load(**dict.fromkeys(optional, "")) == load(**dict.fromkeys(optional))
+    assert "CALDAV_MCP_ALLOW_NO_AUTH" in refused(CALDAV_MCP_API_KEY="")
+    assert "CALDAV_PASSWORD" in refused(CALDAV_PASSWORD="")
+
+
 class TestTools:
     @pytest.mark.parametrize("name", ["CALDAV_ALLOW_TOOLS", "CALDAV_DENY_TOOLS"])
-    def test_a_list_that_is_set_but_empty_never_means_every_tool(self, refused, name):
-        assert name in refused(**{name: "  "})
+    @pytest.mark.parametrize("value", ["", "  "])
+    def test_a_list_that_is_set_but_empty_never_means_every_tool(self, refused, name, value):
+        assert name in refused(**{name: value})
 
     def test_an_unknown_name_is_reported_with_the_other_settings(self, refused):
         assert "CALDAV_DENY_TOOLS: unknown tool" in refused(CALDAV_DENY_TOOLS="caldav_delet_event")

@@ -293,7 +293,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="print the facts as one JSON object")
     args = parser.parse_args(argv)
     try:
-        config = AccountSettings.load()
+        config = AccountSettings()
     except ValidationError as exc:
         sys.stderr.write(f"caldav-mcp-probe: {exc}\n")
         return 2

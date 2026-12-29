@@ -62,7 +62,6 @@ def test_facts_cover_what_each_code_path_depends_on(config, populated):
 
 @pytest.mark.parametrize("flag", [[], ["--json"]])
 def test_nothing_from_the_calendar_or_the_connection_is_printed(config, populated, capsys, monkeypatch, flag):
-    # main() scrubs the credentials from the environment as the server does, so set them per call.
     set_connection(monkeypatch, PASSWORD)
     assert main(flag) == 0
     out = capsys.readouterr().out

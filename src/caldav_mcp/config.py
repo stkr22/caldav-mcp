@@ -2,17 +2,15 @@
 
 A field is named after its variable, so pydantic's own errors tell the operator which one to fix. Two rules:
 
-* A variable that is set but empty is an error, never "use the default": whoever wrote ``CALDAV_ALLOW_TOOLS=`` meant
-  to restrict something, and opening everything is the one wrong answer. So ``env_ignore_empty`` stays off.
+* A variable that is set but empty counts as not set, except for the tool lists, where it is an error.
 * A switch that lifts a protection takes only the exact words ``true`` and ``false`` (:data:`ExactSwitch`).
 """
 
 from __future__ import annotations
 
 import ipaddress
-import os
 from functools import cached_property
-from typing import Annotated, Literal, Self, get_args
+from typing import Annotated, Any, Literal, Self, get_args
 from zoneinfo import ZoneInfo
 
 from pydantic import BeforeValidator, Field, FilePath, HttpUrl, Secret, StringConstraints, model_validator
@@ -23,8 +21,8 @@ from caldav_mcp.toolfilter import ToolFilter, build_tool_filter
 MAX_MAX_EVENTS = 500
 HEALTH_PATH = "/health"
 
-#: Removed from the process environment once read, so that no child process inherits them.
-_SCRUBBED = ("CALDAV_USERNAME", "CALDAV_PASSWORD", "CALDAV_MCP_API_KEY")
+#: Whoever wrote ``CALDAV_ALLOW_TOOLS=`` meant to restrict something; opening everything is the one wrong answer.
+_NEVER_EMPTY = frozenset({"CALDAV_ALLOW_TOOLS", "CALDAV_DENY_TOOLS"})
 
 type ExactSwitch = Literal["true", "false"]
 #: A key mounted from a file often ends in a newline, which no HTTP header can carry.
@@ -54,14 +52,11 @@ class AccountSettings(BaseSettings):
     CALDAV_MCP_CALDAV_VERIFY_SSL: bool = True
     CALDAV_TIMEOUT_SECONDS: int = Field(default=20, ge=1, le=300)
 
+    @model_validator(mode="before")
     @classmethod
-    def load(cls) -> Self:
-        """Read the settings, then drop the credentials from the environment, even if the settings are refused."""
-        try:
-            return cls()
-        finally:
-            for name in _SCRUBBED:
-                os.environ.pop(name, None)
+    def _empty_means_default(cls, values: dict[str, Any]) -> dict[str, Any]:
+        """Do what ``env_ignore_empty`` does, except for the tool lists; that option knows no exceptions."""
+        return {name: value for name, value in values.items() if value != "" or name in _NEVER_EMPTY}
 
     @model_validator(mode="after")
     def _check_url(self) -> Self:

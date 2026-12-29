@@ -105,7 +105,7 @@ def main() -> None:
     """Read the environment, then serve MCP over streamable HTTP."""
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
     try:
-        config = Settings.load()
+        config = Settings()
     except ValidationError as exc:
         sys.stderr.write(f"caldav-mcp: {exc}\n")
         raise SystemExit(1) from None
