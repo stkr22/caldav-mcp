@@ -17,6 +17,8 @@ RUN --mount=type=cache,target=/root/.cache \
     uv sync --locked --no-dev --no-install-project
 
 # Then the project itself, installed (not editable) into the same virtualenv.
+# LICENSE is read by the uv_build backend (license-files).
+COPY LICENSE ./
 COPY src/ src/
 RUN --mount=type=cache,target=/root/.cache \
     uv sync --locked --no-dev --no-editable
