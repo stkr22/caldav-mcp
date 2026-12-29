@@ -101,7 +101,7 @@ CALDAV_URL=... CALDAV_USERNAME=... CALDAV_PASSWORD=... uv run caldav-mcp-probe
 ```bash
 uv sync --dev
 uv run ruff check . && uv run ruff format --check . && uv run ty check
-uv run pytest tests/unit                     # no network
+uv run pytest tests/unit                     # loopback only
 ```
 
 The integration suite needs a CalDAV server. In the dev container, the `radicale` service in

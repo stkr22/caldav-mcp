@@ -11,6 +11,9 @@ Failed attempts are rate-limited per client address with growing back-off, in me
 the TCP peer. `X-Forwarded-For` is ignored unless `CALDAV_MCP_TRUST_PROXY=true`, and then only its rightmost entry
 (written by the proxy) is used; otherwise a caller could choose its own bucket, or lock everyone else out of theirs.
 
+With `CALDAV_MCP_TLS_CA_BUNDLE` the built-in TLS also requires a client certificate signed by that CA; a caller without
+one does not get past the handshake.
+
 The key is never logged. Neither are credentials: the password, username and key are removed from the environment
 after startup, and `Config.__repr__` omits them.
 

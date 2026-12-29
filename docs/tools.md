@@ -2,7 +2,8 @@
 
 Every answer is one compact JSON object (also delivered as `structuredContent`). Anything that carries event text
 has `"untrusted": true, "source": "caldav"`. Failures are real tool errors (`isError`), with a message that says how
-to correct the call.
+to correct the call. A server that is down, slow, refusing, or answering with something that is not CalDAV (a login
+page, a redirect) is always such an error, never an empty calendar.
 
 ## Conventions
 
@@ -174,7 +175,7 @@ returns periods without titles; `caldav-mcp-probe` reports whether the server of
   |---|---|---|
   | `series` | every occurrence. Exceptions, extra dates and the rule's end keep step if `start` moves. A `start` on the second occurrence's date or later is refused, since earlier occurrences would vanish. | not needed |
   | `instance` | one occurrence (creates or edits its exception). | required |
-  | `this_and_future` | that occurrence and all later ones: the old series ends just before it and a **new series** (new uid, returned) starts there; later exceptions travel with it. | required |
+  | `this_and_future` | that occurrence and all later ones: the old series ends just before it and a **new series** (new uid, returned) starts there; later exceptions travel with it. If the second of the two writes fails, the first is undone, unless the original really was shortened or cannot be read; the answer says which. | required |
 
   `instance` is an occurrence's `recurrence_id` as `caldav_get_events` shows it; a plain date works when exactly one
   occurrence starts that day. A wrong one is refused with the nearest real ones listed. `this_and_future` from the
@@ -210,7 +211,7 @@ caldav_delete_event(uid="standup", scope="instance", instance="2026-11-30")
 
 `uid`, `target_calendar`, `source_calendar`. Moves the event, with its whole series and exceptions, **keeping its
 uid**. Uses WebDAV `MOVE`; if the server lacks it, copies then deletes, and if the delete fails removes the copy
-again (and says if it could not). Refused when the uid already exists in the target.
+again (and says if it could not). If it cannot find out whether the delete happened, it keeps the copy and says so. Refused when the uid already exists in the target.
 
 ## caldav_add_attendee, caldav_remove_attendee
 

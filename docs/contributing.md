@@ -1,10 +1,10 @@
 # Contributing
 
 ```bash
-uv sync --dev
+uv sync --dev                            # needs uv 0.14, see [tool.uv] in pyproject.toml
 uv run ruff check . && uv run ruff format --check .
 uv run ty check
-uv run pytest tests/unit                 # fast, no network
+uv run pytest tests/unit                 # fast, loopback only
 uv run pytest tests/integration          # needs a CalDAV server, see below
 ```
 
@@ -21,7 +21,7 @@ MOVE - is behaviour of the protocol, not of our code.
 * Nothing answering skips the suite locally; `CALDAV_REQUIRE_INTEGRATION=1` (CI) makes that a failure.
 
 The clock is fixed at Wednesday 2026-11-25 15:30 Europe/Berlin, so every relative date in a test is explicit.
-`test_scale.py` is slow (it seeds 1,500 events).
+`test_scale.py` seeds 1,500 events in one request.
 
 ## Rules
 

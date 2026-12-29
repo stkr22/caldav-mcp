@@ -47,7 +47,7 @@ The eleven tools: `caldav_list_calendars`, `caldav_get_events`, `caldav_search_e
 | `CALDAV_MCP_PORT` | `8080` | |
 | `CALDAV_MCP_PATH` | `/mcp` | Not `/health`, which is reserved for the unauthenticated probe route. |
 | `CALDAV_MCP_TLS_CERT`, `CALDAV_MCP_TLS_KEY` | none | Built-in TLS for the MCP endpoint; both or neither. |
-| `CALDAV_MCP_TLS_CA_BUNDLE` | none | Require client certificates signed by this CA. |
+| `CALDAV_MCP_TLS_CA_BUNDLE` | none | Require client certificates signed by this CA, for every connection including `GET /health`. Needs `CALDAV_MCP_TLS_CERT` and `CALDAV_MCP_TLS_KEY`; alone it stops the server from starting. |
 | `CALDAV_MCP_TRUST_PROXY` | `false` | Exactly `true`: behind one proxy that sets `X-Forwarded-For`, rate-limit by its rightmost entry. |
 | `CALDAV_MCP_RATE_LIMIT_MAX_FAILURES` | `10` | Failed key attempts per address before it is blocked (with growing back-off). |
 | `CALDAV_MCP_RATE_LIMIT_WINDOW_SECONDS` | `60` | |

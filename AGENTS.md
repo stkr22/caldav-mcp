@@ -1,7 +1,7 @@
 # AGENTS.md - caldav-mcp
 
 > **TL;DR**: An MCP server that gives an LLM agent compact, safe read/write access to one CalDAV account, over
-> Streamable HTTP. 11 tools. Python 3.15, uv, the official MCP SDK (`mcp` 2), python-caldav 3.7, icalendar 7.
+> Streamable HTTP. 11 tools. Python 3.15, uv 0.14, the official MCP SDK (`mcp` 2), python-caldav 3.7, icalendar 7.
 
 ## Goal
 
@@ -15,9 +15,9 @@ Read `README.md` for the behaviour, `docs/tools.md` for the tool contract, `docs
 ## Layout
 
 ```
-caldav_mcp/   app, config, catalogue, toolfilter, httpauth, ratelimit, session, dates, events, filters,
-              engine, inputs, series, ops, results, errors, sanitize, probe, tools/{read,write,attendees}
-tests/unit/        no network
+src/caldav_mcp/    app, config, catalogue, toolfilter, httpauth, ratelimit, audit, session, dates, events, filters,
+                   engine, inputs, series, ops, results, errors, sanitize, probe, tools/{common,read,write,attendees}
+tests/unit/        loopback only; test_failing_server.py runs the tools against a misbehaving stub server
 tests/integration/ real Radicale; fixed clock (Wed 2026-11-25 15:30 Europe/Berlin)
 Containerfile      Debian trixie, uv sync into /app/.venv, non-root, ENTRYPOINT caldav-mcp
 ```
@@ -42,6 +42,9 @@ Environment only; see `docs/configuration.md` and `.env.example`. Required: `CAL
   hiding write tools, strict parsing of switches that lower protection.
 - Time: same-zone datetime subtraction is wall-clock; compute elapsed time through UTC. Day boundaries come from local
   dates, not from adding 24 hours.
+- A failed write says nothing about what the server did (the answer may be lost). Look before undoing anything.
+- Pin dependencies with `~=` and three parts (patch updates only); keep the floors at what `uv.lock` resolves to. The uv
+  version is in `pyproject.toml`, `Containerfile` and `.devcontainer/devcontainer.json`: change them together.
 - Tool names are baked into deployments' allow-lists; renaming one is a breaking change. Keep `catalogue.py` in step.
 - A tool change needs a test through the MCP client (`tests/integration/conftest.py:Agent`) and a `docs/tools.md` update.
 
