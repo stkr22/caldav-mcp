@@ -41,6 +41,10 @@ release-please (`.github/workflows/release-please.yml`) opens a release PR from 
 `feat:`, `fix:`, `perf:` and `docs:` lead to a release; `test:`, `ci:`, `refactor:` and `chore:` do not. The PR sets the version in
 `pyproject.toml` and `uv.lock` and writes `CHANGELOG.md` from the commit subjects, so do not bump versions by hand.
 
+The release PR runs only the lockfile check and the container build (`scope` in `.github/workflows/ci.yml`), because
+the code on `main` already passed the full CI. This relies on the ruleset for `main`: changes only through a PR that is
+up to date, with `ci-ok` as the required check.
+
 Merging the release PR creates the tag and the GitHub release, and the release builds the `Containerfile` for
 `linux/amd64` and `linux/arm64` and publishes it (`.github/workflows/container-build-push.yml`). Pushing a tag alone
 publishes nothing. The repository needs the secrets `APP_ID` and `APP_PRIVATE_KEY`.
